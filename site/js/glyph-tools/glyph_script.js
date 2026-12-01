@@ -1,0 +1,419 @@
+/**
+ * The glyph script of site/glyph-editor.html and site/glyph-animator.html: a small language of
+ * our own that draws frames, one command on each line.
+ *
+ * One subject: script text to frames. `parse(text)` gives a program or an error with its line;
+ * `run(text, {width, height})` gives the frames (rows of `#` and `.`, as in glyph_anim_core.js)
+ * or the error. The text never runs as JavaScript: a tokenizer, a parser and a tree-walking
+ * interpreter read it. A script has limits on its frames, its loop passes, its commands and
+ * its run time, so it cannot stop the page. The shapes come from glyph_anim_core.js and the
+ * text from the 3 x 5 font (glyph_font3x5.js). A classic script; it sets `GlyphScript`.
+ */
+(function (root) {
+  "use strict";
+
+  const LIMITS = { frames: 128, passes: 20000, steps: 200000, ms: 400, reach: 1024, text: 200 };
+  const COMMANDS = ["frames", "each", "repeat", "let", "clear", "invert", "mirror", "flip", "pixel", "line",
+    "rect", "rectangle", "circle", "text", "shift"];
+  const BUILT_IN = ["width", "height", "center", "centre"];
+  /** The words inside commands: a name cannot be one of them. */
+  const WORDS = ["to", "at", "as", "size", "filled", "dark", "wrap", "ease"];
+
+  /** An error that names its line. */
+  class ScriptError extends Error {
+    constructor(line, message) { super(`Line ${line}: ${message}`); this.line = line; this.plain = message; }
+  }
+
+  /* ---- tokens ---- */
+
+  /** The tokens of one line: numbers, words, "text" and the signs. A # starts a comment. */
+  function tokens(src, line) {
+    const out = [];
+    let i = 0;
+    while (i < src.length) {
+      const c = src[i];
+      if (c === " " || c === "\t") { i++; continue; }
+      if (c === "#") break;
+      if (/[0-9.]/.test(c)) {
+        const m = src.slice(i).match(/^(\d+(\.\d*)?|\.\d+)/);
+        if (!m) throw new ScriptError(line, `"${c}" is not a number.`);
+        out.push({ t: "num", v: +m[0] }); i += m[0].length; continue;
+      }
+      if (/[A-Za-z_]/.test(c)) {
+        const m = src.slice(i).match(/^[A-Za-z_][A-Za-z0-9_-]*/)[0].replace(/-+$/, "");
+        // a hyphen joins a curve name (quad-in); "a-b" between two names is a subtraction
+        const word = root.GlyphAnim?.EASE[m] ? m : m.split("-")[0];
+        out.push({ t: "word", v: word }); i += word.length; continue;
+      }
+      if (c === '"') {
+        const end = src.indexOf('"', i + 1);
+        if (end < 0) throw new ScriptError(line, "The text has no closing \" mark.");
+        out.push({ t: "str", v: src.slice(i + 1, end) }); i = end + 1; continue;
+      }
+      if ("+-*/%(),=:".includes(c)) { out.push({ t: c }); i++; continue; }
+      throw new ScriptError(line, `The sign "${c}" is not part of the language.`);
+    }
+    return out;
+  }
+
+  /* ---- the parser: lines to a tree ---- */
+
+  /** A reader over the tokens of one line. */
+  function reader(toks, line) {
+    let p = 0;
+    const r = {
+      line,
+      peek: (k = 0) => toks[p + k],
+      next: () => toks[p++],
+      done: () => p >= toks.length,
+      isWord: (v, k = 0) => toks[p + k]?.t === "word" && toks[p + k].v === v,
+      fail: (msg) => { throw new ScriptError(line, msg); },
+      word(what) {
+        const t = toks[p];
+        if (t?.t !== "word") r.fail(`Give ${what} here.`);
+        p++; return t.v;
+      },
+      expect(sign, what) { if (toks[p]?.t !== sign) r.fail(`Put ${what} here.`); p++; },
+      /** An expression: + and - over * / and %, then a sign, a number, a name or ( ). */
+      expr() {
+        let left = r.term();
+        while (toks[p]?.t === "+" || toks[p]?.t === "-") { const op = toks[p++].t; left = { op, a: left, b: r.term() }; }
+        return left;
+      },
+      term() {
+        let left = r.unary();
+        while (toks[p]?.t === "*" || toks[p]?.t === "/" || toks[p]?.t === "%") { const op = toks[p++].t; left = { op, a: left, b: r.unary() }; }
+        return left;
+      },
+      unary() {
+        if (toks[p]?.t === "-") { p++; return { op: "neg", a: r.unary() }; }
+        if (toks[p]?.t === "+") { p++; return r.unary(); }
+        const t = toks[p];
+        if (!t) r.fail("A number or a name is missing at the end of the line.");
+        if (t.t === "num") { p++; return { num: t.v }; }
+        if (t.t === "(") {
+          p++;
+          const e = r.expr();
+          if (toks[p]?.t !== ")") r.fail("A \"(\" has no closing \")\".");
+          p++; return e;
+        }
+        if (t.t === "word") {
+          if (t.v === "center" || t.v === "centre") r.fail("center is a point. Use it in place of x,y, or use width/2 and height/2.");
+          p++; return { name: t.v };
+        }
+        r.fail(`Put a number or a name here, not "${t.t === "str" ? t.v : t.t}".`);
+      },
+      /** A point: x,y or the word center. */
+      point() {
+        if (r.isWord("center") || r.isWord("centre")) {
+          if ("+-*/%".includes(toks[p + 1]?.t)) r.fail("center is a point, and it takes no sums. Use width/2 and height/2 for sums.");
+          p++; return { center: true };
+        }
+        const x = r.expr();
+        r.expect(",", "a comma between x and y");
+        return { x, y: r.expr() };
+      },
+      /** The words and name=value options after the main part of a command. */
+      options(words, named) {
+        const out = {};
+        while (p < toks.length) {
+          const t = toks[p];
+          if (t.t === "word" && toks[p + 1]?.t === "=" && named.includes(t.v)) {
+            if (t.v in out) r.fail(`${t.v}= is there twice.`);
+            p += 2; out[t.v] = r.expr(); continue;
+          }
+          if (t.t === "word" && words.includes(t.v)) { out[t.v] = true; p++; continue; }
+          const known = [...words, ...named.map((n) => n + "=")];
+          r.fail(`"${t.v ?? t.t}" does not go here.` + (known.length ? ` This command takes ${known.join(", ")}.` : ""));
+        }
+        return out;
+      },
+    };
+    return r;
+  }
+
+  const SHAPE_WORDS = ["filled", "dark"];
+
+  /** One command from one line's tokens. */
+  function statement(r) {
+    const cmd = r.word("a command");
+    const s = { cmd, line: r.line };
+    switch (cmd) {
+      case "frames": s.n = r.expr(); r.options([], []); break;
+      case "each": s.v = r.word("a name for the frame number, for example each f:"); r.expect(":", "a colon at the end, as in each f:"); break;
+      case "repeat":
+        s.n = r.expr();
+        if (r.isWord("as")) { r.next(); s.v = r.word("a name after as"); }
+        r.expect(":", "a colon at the end, as in repeat 4 as i:");
+        break;
+      case "let": {
+        s.v = r.word("a name after let");
+        if (BUILT_IN.includes(s.v) || COMMANDS.includes(s.v) || WORDS.includes(s.v)) r.fail(`${s.v} is a word of the language. Use another name.`);
+        r.expect("=", "= after the name, as in let r = 3");
+        if (r.isWord("ease")) {
+          r.next();
+          s.from = r.expr();
+          if (!r.isWord("to")) r.fail("Put to between the two values, as in let x = ease 0 to 10");
+          r.next();
+          s.to = r.expr();
+          s.curve = "linear";
+          if (!r.done()) {
+            s.curve = r.word("the name of a curve");
+            if (!root.GlyphAnim.EASE[s.curve]) r.fail(`There is no curve called ${s.curve}. Use one of ${Object.keys(root.GlyphAnim.EASE).join(", ")}.`);
+          }
+        } else s.e = r.expr();
+        break;
+      }
+      case "clear": case "invert": case "mirror": case "flip": break;
+      case "pixel": s.at = r.point(); s.o = r.options(["dark"], []); break;
+      case "line":
+        s.at = r.point();
+        if (!r.isWord("to")) r.fail("Put to between the two ends, as in line 0,0 to 8,8");
+        r.next(); s.to = r.point(); s.o = r.options(["dark"], []);
+        break;
+      case "rect": case "rectangle":
+        s.cmd = "rect"; s.at = r.point();
+        if (r.isWord("to")) { r.next(); s.to = r.point(); }
+        else if (r.isWord("size")) { r.next(); s.size = { x: r.expr() }; r.expect(",", "a comma between the width and the height"); s.size.y = r.expr(); }
+        else r.fail("Put to and the other corner, or size and the width and height, as in rect 1,1 to 8,6");
+        s.o = r.options(SHAPE_WORDS, []);
+        break;
+      case "circle":
+        s.at = r.point(); s.o = r.options(SHAPE_WORDS, ["r"]);
+        if (!s.o.r) r.fail("Give the radius, as in circle center r=4");
+        break;
+      case "text": {
+        const t = r.next();
+        if (t?.t !== "str") r.fail('Put the text in " marks, as in text "HI" at 1,1');
+        if (t.v.length > LIMITS.text) r.fail(`The text is longer than ${LIMITS.text} characters.`);
+        s.text = t.v;
+        if (!r.isWord("at")) r.fail('Say where the text goes, as in text "HI" at 1,1');
+        r.next(); s.at = r.point(); s.o = r.options(["dark"], []);
+        break;
+      }
+      case "shift": s.o = r.options(["wrap"], ["x", "y"]); if (!s.o.x && !s.o.y) r.fail("Give x= or y=, as in shift x=1"); break;
+      default: r.fail(`"${cmd}" is not a command. The commands are ${COMMANDS.filter((c) => c !== "rectangle").join(", ")}.`);
+    }
+    if (!r.done()) r.fail(`"${r.peek().v ?? r.peek().t}" does not go here.`);
+    return s;
+  }
+
+  /** The script as a tree: {body, frames}. Throws a ScriptError. */
+  function parse(text) {
+    const lines = String(text).replace(/\r/g, "").split("\n");
+    const top = { body: [], indent: 0 }, stack = [top];
+    let each = null, open = null;               // `open`: a block line that waits for its first line
+    lines.forEach((raw, i) => {
+      const line = i + 1, toks = tokens(raw, line);
+      if (!toks.length) return;
+      const indent = raw.match(/^[ \t]*/)[0].replace(/\t/g, "  ").length;
+      if (open) {
+        if (indent <= open.indent) throw new ScriptError(open.line, `The lines of the ${open.cmd} block are missing. Indent them under it.`);
+        open.block.indent = indent; stack.push(open.block); open = null;
+      }
+      const depth = stack.length;
+      while (stack.length > 1 && indent < stack[stack.length - 1].indent) stack.pop();
+      const blk = stack[stack.length - 1];
+      if (indent !== blk.indent) {
+        throw new ScriptError(line, depth === 1 ? "This line is indented, but there is no each or repeat above it."
+          : "This line does not line up with the lines above it.");
+      }
+      const s = statement(reader(toks, line));
+      if (each && blk === top) throw new ScriptError(line, "Put this line before the each block, or indent it to put it in the block.");
+      if (s.cmd === "frames" && blk !== top) throw new ScriptError(line, "Put frames at the start of the script, not in a block.");
+      if (s.cmd === "each") {
+        if (blk !== top) throw new ScriptError(line, "each goes at the left edge. It cannot go in a block.");
+        each = s;
+      }
+      if (s.cmd === "each" || s.cmd === "repeat") { s.block = { body: [] }; open = { block: s.block, indent, line, cmd: s.cmd }; }
+      blk.body.push(s);
+    });
+    if (open) throw new ScriptError(open.line, `The lines of the ${open.cmd} block are missing. Indent them under it.`);
+    return { body: top.body };
+  }
+
+  /* ---- the interpreter ---- */
+
+  /** Run the script on a width x height canvas. Returns {frames} or {error: {line, message}}. */
+  function run(text, { width, height, now = () => Date.now(), limits = {} } = {}) {
+    const L = { ...LIMITS, ...limits }, G = root.GlyphAnim;
+    let prog;
+    try { prog = parse(text); } catch (e) { return fail(e); }
+    const W = width, H = height, cx = Math.floor((W - 1) / 2), cy = Math.floor((H - 1) / 2);
+    let pic = new Uint8Array(W * H);
+    const vars = new Map(), out = [];
+    let count = null, frame = null, steps = 0, passes = 0;
+    const start = now();
+
+    const num = (e, line) => {
+      if ("num" in e) return e.num;
+      if ("name" in e) {
+        if (e.name === "width") return W;
+        if (e.name === "height") return H;
+        if (!vars.has(e.name)) throw new ScriptError(line, `The name "${e.name}" has no value. Set it first, as in let ${e.name} = 1`);
+        return vars.get(e.name);
+      }
+      if (e.op === "neg") return -num(e.a, line);
+      const a = num(e.a, line), b = num(e.b, line);
+      if ((e.op === "/" || e.op === "%") && b === 0) throw new ScriptError(line, "A division by 0 has no answer.");
+      return e.op === "+" ? a + b : e.op === "-" ? a - b : e.op === "*" ? a * b : e.op === "/" ? a / b : a - b * Math.floor(a / b);
+    };
+    /** A whole number: rounded to the nearest, .5 up, and kept near the canvas. */
+    const whole = (e, line, what) => {
+      const v = Math.floor(num(e, line) + 0.5);
+      if (!Number.isFinite(v) || Math.abs(v) > L.reach) throw new ScriptError(line, `The ${what} is ${Number.isFinite(v) ? v : "too large"}. Keep it between -${L.reach} and ${L.reach}.`);
+      return v;
+    };
+    const pt = (p, line) => (p.center ? [cx, cy] : [whole(p.x, line, "x"), whole(p.y, line, "y")]);
+    const plot = (pts, on) => { const v = on ? 1 : 0; for (const [x, y] of pts) if (x >= 0 && y >= 0 && x < W && y < H) pic[y * W + x] = v; };
+    const clip = (v, hi) => Math.max(-1, Math.min(hi, v));
+
+    function circle(x, y, r, filled) {
+      if (r === 0) return [[x, y]];
+      const ring = G.ellipse(x - r, y - r, x + r, y + r, false);
+      if (!filled) return ring;
+      const spans = new Map();
+      for (const [px, py] of ring) { const s = spans.get(py); spans.set(py, s ? [Math.min(s[0], px), Math.max(s[1], px)] : [px, px]); }
+      const pts = [];
+      for (const [py, [l, rr]] of spans) if (py >= 0 && py < H) for (let px = Math.max(0, l); px <= Math.min(W - 1, rr); px++) pts.push([px, py]);
+      return pts;
+    }
+
+    let font = null;
+    function textRows(s) {
+      font ??= root.GlyphText.builtInFonts().find((f) => f.id === "3x5");
+      return root.GlyphText.layout(s.text, font, { spacing: 1 });
+    }
+
+    function exec(body) {
+      for (const s of body) {
+        if (++steps > L.steps) throw new ScriptError(s.line, `The script ran more than ${L.steps} commands. Make the loops smaller.`);
+        if (now() - start > L.ms) throw new ScriptError(s.line, `The script took longer than ${L.ms} ms. Make it smaller.`);
+        const line = s.line, o = s.o ?? {};
+        switch (s.cmd) {
+          case "frames": {
+            const n = whole(s.n, line, "frame count");
+            if (n < 1 || n > L.frames) throw new ScriptError(line, `The frame count is ${n}. Give 1 to ${L.frames}.`);
+            count = n; break;
+          }
+          case "let":
+            if (s.e) { vars.set(s.v, num(s.e, line)); break; }
+            if (frame === null) throw new ScriptError(line, "ease works only in the each block. It needs the frame number.");
+            {
+              const t = count > 1 ? frame / (count - 1) : 1, a = num(s.from, line), b = num(s.to, line);
+              vars.set(s.v, a + (b - a) * G.EASE[s.curve](t));
+            }
+            break;
+          case "clear": pic.fill(0); break;
+          case "invert": for (let i = 0; i < pic.length; i++) pic[i] ^= 1; break;
+          case "mirror": { const next = new Uint8Array(W * H); for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) next[y * W + x] = pic[y * W + W - 1 - x]; pic = next; break; }
+          case "flip": { const next = new Uint8Array(W * H); for (let y = 0; y < H; y++) next.set(pic.subarray((H - 1 - y) * W, (H - y) * W), y * W); pic = next; break; }
+          case "pixel": plot([pt(s.at, line)], !o.dark); break;
+          case "line": { const [a, b] = pt(s.at, line), [c, d] = pt(s.to, line); plot(G.line(a, b, c, d), !o.dark); break; }
+          case "rect": {
+            const [a, b] = pt(s.at, line);
+            let c, d;
+            if (s.to) [c, d] = pt(s.to, line);
+            else {
+              const w = whole(s.size.x, line, "width"), h = whole(s.size.y, line, "height");
+              if (w < 1 || h < 1) throw new ScriptError(line, "The width and the height of a rectangle are 1 or more.");
+              c = a + w - 1; d = b + h - 1;
+            }
+            // corners one cell past the canvas keep an outline's edges off the canvas
+            plot(G.rect(clip(a, W), clip(b, H), clip(c, W), clip(d, H), !!o.filled), !o.dark);
+            break;
+          }
+          case "circle": {
+            const [x, y] = pt(s.at, line), r = whole(o.r, line, "radius");
+            if (r < 0) throw new ScriptError(line, "The radius is less than 0. Give 0 or more.");
+            plot(circle(x, y, r, !!o.filled), !o.dark);
+            break;
+          }
+          case "text": {
+            const l = textRows(s);
+            if (l.missing.length) throw new ScriptError(line, `The 3 x 5 font has no ${l.missing.join(" ")}.`);
+            let [x, y] = pt(s.at, line);
+            if (s.at.center) { x = Math.floor((W - l.width) / 2); y = Math.floor((H - l.height) / 2); }
+            const pts = [];
+            l.rows.forEach((row, dy) => { for (let dx = 0; dx < row.length; dx++) if (row[dx] === "#") pts.push([x + dx, y + dy]); });
+            plot(pts, !o.dark);
+            break;
+          }
+          case "shift": {
+            const dx = o.x ? whole(o.x, line, "x shift") : 0, dy = o.y ? whole(o.y, line, "y shift") : 0;
+            const next = new Uint8Array(W * H);
+            for (let y = 0; y < H; y++) {
+              for (let x = 0; x < W; x++) {
+                let nx = x + dx, ny = y + dy;
+                if (o.wrap) { nx = ((nx % W) + W) % W; ny = ((ny % H) + H) % H; }
+                if (nx >= 0 && ny >= 0 && nx < W && ny < H) next[ny * W + nx] = pic[y * W + x];
+              }
+            }
+            pic = next;
+            break;
+          }
+          case "repeat": {
+            const n = Math.floor(num(s.n, line) + 0.5);
+            if (!(n >= 0)) throw new ScriptError(line, "The repeat count is less than 0.");
+            for (let i = 0; i < n; i++) {
+              if (++passes > L.passes) throw new ScriptError(line, `The loops ran more than ${L.passes} times. Make them smaller.`);
+              if (s.v) vars.set(s.v, i);
+              exec(s.block.body);
+            }
+            break;
+          }
+          case "each": {
+            if (count === null) throw new ScriptError(line, "Say how many frames there are before each, as in frames 12");
+            for (let f = 0; f < count; f++) {
+              if (++passes > L.passes) throw new ScriptError(line, `The loops ran more than ${L.passes} times. Make them smaller.`);
+              frame = f; vars.set(s.v, f);
+              exec(s.block.body);
+              out.push(rows());
+            }
+            frame = null;
+            break;
+          }
+          default: break;
+        }
+      }
+    }
+    const rows = () => Array.from({ length: H }, (_, y) => Array.from(pic.subarray(y * W, (y + 1) * W), (v) => (v ? "#" : ".")).join(""));
+
+    try {
+      exec(prog.body);
+    } catch (e) { return fail(e); }
+    if (!out.length) { const f = rows(); for (let i = 0; i < (count ?? 1); i++) out.push(f.slice()); }
+    return { frames: out };
+  }
+
+  function fail(e) {
+    if (e instanceof ScriptError) return { error: { line: e.line, message: e.plain, text: e.message } };
+    return { error: { line: 0, message: "The script stopped: " + e.message, text: "The script stopped: " + e.message } };
+  }
+
+  /** The reference: [syntax, what it does] pairs, for the panel's help and the design issue. */
+  const REFERENCE = [
+    ["frames 12", "Make 12 frames. Put it before each."],
+    ["each f:", "Draw the indented lines once for each frame. f is 0 on the first frame."],
+    ["repeat 4 as i:", "Do the indented lines 4 times. i is 0, 1, 2 and 3."],
+    ["let r = f/2 + 1", "Give a name to a value. Use + - * / % and ( )."],
+    ["let x = ease 0 to 10 sine-inout", "In each, a value that goes from 0 on the first frame to 10 on the last."],
+    ["clear", "Make all pixels dark."],
+    ["pixel 3,4", "Light one pixel."],
+    ["line 0,8 to 15,8", "A line from one point to another."],
+    ["rect 2,2 to 9,6", "A rectangle from one corner to the other. Also: rect 2,2 size 8,5"],
+    ["circle center r=4", "A circle round a point, with the radius r."],
+    ['text "HI" at 1,1', "Text in the 3 x 5 font, its top left at the point. At center, the text is centred."],
+    ["filled, dark", "After a shape: filled fills it, dark draws it dark."],
+    ["shift x=1 y=-1", "Move the picture. Add wrap to bring the pixels in at the other side."],
+    ["mirror, flip, invert", "Mirror left to right, flip top to bottom, or swap lit and dark."],
+    ["width, height, center", "The size of the canvas, and its centre point."],
+    ["# a note", "The rest of the line is a note, and the script does not read it."],
+  ];
+
+  const EXAMPLE = "frames 12\neach f:\n  clear\n  circle center r=f/2\n  line 0,8 to f,8\n  shift x=1\n";
+
+  const api = { LIMITS, COMMANDS, WORDS, REFERENCE, EXAMPLE, ScriptError, tokens, parse, run };
+  if (typeof module === "object" && module.exports) module.exports = api;
+  else root.GlyphScript = api;
+})(typeof globalThis !== "undefined" ? globalThis : this);

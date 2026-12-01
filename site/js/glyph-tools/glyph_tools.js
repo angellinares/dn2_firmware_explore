@@ -3,8 +3,8 @@
  *
  * One subject: turning the pointer and the keyboard into frames. It holds the tool bar (icons
  * from glyph_icons.js, in groups), the context bar for the active tool, the shortcut help, the
- * selection (a 1-bit mask with its own small undo), the floating layer of a move and the
- * clipboard, and it draws the frame on a canvas that fills its column. The Text and Controls
+ * selection (a 1-bit mask with its own small undo), the floating layer of a move, the centre
+ * actions and the clipboard, and it draws the frame on a canvas that fills its column. The Text and Controls
  * tools show their rows under the pointer and stamp them on a click. The pixels come from
  * glyph_anim_core.js, glyph_text.js and glyph_controls.js; this file holds no geometry. A
  * classic script, so the pages also work when opened from disk; it sets `GlyphTools`.
@@ -30,7 +30,13 @@
     { id: "erase", name: "Erase", key: "X", group: "Draw" },
     { id: "filled", name: "Filled shapes", key: "F", group: "Shapes" },
   ];
-  const GROUPS = ["Draw", "Shapes", "Select", "Fill", "Stamp"];
+  /** One-click actions: they change the frame at once, and they are not a mode. */
+  const ACTIONS = [
+    { id: "centre", name: "Centre on the canvas", key: "C", group: "Align", axis: "both" },
+    { id: "centre-x", name: "Centre across", group: "Align", axis: "x" },
+    { id: "centre-y", name: "Centre up and down", group: "Align", axis: "y" },
+  ];
+  const GROUPS = ["Draw", "Shapes", "Select", "Fill", "Stamp", "Align"];
   /** The tools that stamp rows on a click: the rows follow the pointer until then. */
   const STAMPS = ["text", "control"];
   const PATTERNS = [["bayer", "Bayer"], ["checker", "Checker"], ["hatch", "Hatching"], ["crosshatch", "Cross-hatching"],
@@ -42,7 +48,8 @@
     ["Right button", "Draw dark pixels; with Text or Controls, stamp dark"],
     ["Ctrl+A", "Select all"], ["Ctrl+D", "Deselect"], ["Ctrl+Shift+I", "Invert the selection"],
     ["Ctrl+Alt+Z", "Undo the selection"], ["Ctrl+X, C, V", "Cut, copy, paste"], ["Delete", "Clear the selection"],
-    ["Arrow keys", "Move the selection one cell"], ["Enter", "Drop the moved pixels"], ["Escape", "Cancel the move, or deselect"],
+    ["Arrow keys", "Move the selection one cell"],
+    ["C", "Centre the selection on the canvas; with no selection, the whole drawing"], ["Enter", "Drop the moved pixels"], ["Escape", "Cancel the move, or deselect"],
     ["Ctrl+Z", "Undo"], ["?", "This help"],
   ];
 
@@ -50,6 +57,30 @@
   const CURVE_NAMES = { linear: "Linear", "quad-in": "Quadratic in", "quad-out": "Quadratic out", "quad-inout": "Quadratic in-out",
     "cubic-in": "Cubic in", "cubic-out": "Cubic out", "cubic-inout": "Cubic in-out",
     "sine-in": "Sine in", "sine-out": "Sine out", "sine-inout": "Sine in-out" };
+
+  /**
+   * The move that centres the lit pixels of the selection (of the whole frame with no
+   * selection) on the canvas: [dx, dy], or null when there is nothing to centre. `axis` is
+   * "x", "y" or "both". A selection with no lit pixels centres its own box.
+   * The rule for an odd gap, the same in both axes: the space before the pixels is
+   * floor(gap / 2), so the extra cell goes to the right and to the bottom.
+   */
+  function centreShift(frame, mask, axis = "both") {
+    const h = frame.length, w = frame[0].length, inSel = (x, y) => !mask || mask[y][x] === "#";
+    let x0 = w, y0 = h, x1 = -1, y1 = -1;
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        if (frame[y][x] === "#" && inSel(x, y)) { x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); }
+      }
+    }
+    if (x1 < 0) {
+      if (!mask || root.GlyphAnim.maskEmpty(mask)) return null;
+      [x0, y0, x1, y1] = root.GlyphAnim.maskBounds(mask, w, h);
+    }
+    const dx = axis === "y" ? 0 : Math.floor((w - (x1 - x0 + 1)) / 2) - x0;
+    const dy = axis === "x" ? 0 : Math.floor((h - (y1 - y0 + 1)) / 2) - y0;
+    return [dx, dy];
+  }
 
   let clipboard = null;                       // {rows, mask}: shared by every frame on the page
 
@@ -183,6 +214,20 @@
       o.begin(); o.set(G.within(o.frame(), G.blank(w, h), m)); o.end();
     }
     function cutSel() { copySel(); clearSel(); }
+    /** Centre the selection on the canvas. It stays lifted, as after an arrow key: Enter drops
+     *  it, Escape puts it back. With no selection the whole drawing moves, as one undo step. */
+    function centre(axis = "both") {
+      const d = centreShift(o.frame(), mask, axis);
+      if (!d || (d[0] === 0 && d[1] === 0)) return false;
+      if (!float && !mask) {
+        const [w, h] = size();
+        edit(G.stamp(G.blank(w, h), { rows: o.frame(), mask: G.maskAll(w, h) }, d[0], d[1]).frame);
+        return true;
+      }
+      if (!float) liftNow(false);
+      nudge(d[0], d[1]);
+      return true;
+    }
     function paste() {
       if (!clipboard) return;
       drop();
@@ -386,6 +431,8 @@
       if (k === "Escape") { if (helpOpen()) toggleHelp(false); else if (float) cancelFloat(); else deselect(); return; }
       if ((k === "Delete" || k === "Backspace") && mask) { e.preventDefault(); clearSel(); return; }
       if (k === "?") { toggleHelp(); return; }
+      const action = ACTIONS.find((a) => a.key && a.key === k.toUpperCase() && !e.shiftKey);
+      if (action) { e.preventDefault(); centre(action.axis); return; }
       const tool = TOOLS.find((t) => t.key === k.toUpperCase());
       if (tool) { setTool(tool.id); return; }
       const tog = TOGGLES.find((t) => t.key === k.toUpperCase());
@@ -399,10 +446,13 @@
       const b = doc.createElement("button");
       b.type = "button"; b.className = "tool"; b.dataset.tool = item.id;
       b.innerHTML = I.iconSvg(item.id, 32);
-      b.title = `${item.name} (${item.key})`;
-      b.setAttribute("aria-label", `${item.name}, shortcut ${item.key}`);
-      b.setAttribute("aria-pressed", "false");
-      b.onclick = () => (toggle ? setToggle(item.id, !state[item.id]) : setTool(item.id));
+      b.title = item.key ? `${item.name} (${item.key})` : item.name;
+      b.setAttribute("aria-label", item.key ? `${item.name}, shortcut ${item.key}` : item.name);
+      if (toggle === "action") b.onclick = () => centre(item.axis);
+      else {
+        b.setAttribute("aria-pressed", "false");
+        b.onclick = () => (toggle ? setToggle(item.id, !state[item.id]) : setTool(item.id));
+      }
       buttons[item.id] = b;
       return b;
     }
@@ -411,6 +461,7 @@
       box.className = "tool-group"; box.setAttribute("role", "group"); box.setAttribute("aria-label", g);
       for (const t of TOOLS.filter((x) => x.group === g)) box.append(iconButton(t, false));
       for (const t of TOGGLES.filter((x) => x.group === g)) box.append(iconButton(t, true));
+      for (const t of ACTIONS.filter((x) => x.group === g)) box.append(iconButton(t, "action"));
       return box;
     });
     const helpBtn = doc.createElement("button");
@@ -557,7 +608,7 @@
         case "move":
           parts.push(button("Cut", cutSel, "Ctrl+X"), button("Copy", copySel, "Ctrl+C"), button("Paste", paste, "Ctrl+V"),
             button("Clear", clearSel, "Delete"), button("Drop", drop, "Enter"),
-            el("span", { className: "hint", textContent: "Alt-drag copies. Arrow keys move one cell." }));
+            el("span", { className: "hint", textContent: "Alt-drag copies. Arrow keys move one cell. C centres it on the canvas." }));
           break;
         case "bucket": parts.push(connect(), el("span", { className: "hint", textContent: "Fills the area you click, inside the selection." })); break;
         case "pattern": {
@@ -617,7 +668,7 @@
     new win.ResizeObserver(() => { const r = contentWidth(o.canvas.parentElement); if (r !== room) { room = r; render(); } }).observe(o.canvas.parentElement);
 
     return {
-      state, render, setTool, setToggle, drop, cancelFloat, selectAll, deselect, invertSel, undoSel,
+      state, render, setTool, setToggle, drop, cancelFloat, centre, selectAll, deselect, invertSel, undoSel,
       copy: copySel, cut: cutSel, paste, clear: clearSel,
       get mask() { return mask; }, set mask(m) { setMask(m); },
       get floating() { return !!float; },
@@ -746,7 +797,7 @@
     });
   }
 
-  const api = { TOOLS, TOGGLES, SHORTCUTS, PATTERNS, CURVE_NAMES, STAMPS, drag, stampOrigin, fitCell, contentWidth, maskEdges, surface, sizePicker, download, pickFile,
+  const api = { TOOLS, TOGGLES, ACTIONS, SHORTCUTS, centreShift, PATTERNS, CURVE_NAMES, STAMPS, drag, stampOrigin, fitCell, contentWidth, maskEdges, surface, sizePicker, download, pickFile,
     stampName, stampNames, setStampNames, downloadName, stampOption, writeHandle,
     get clipboard() { return clipboard; } };
   if (typeof module === "object" && module.exports) module.exports = api;

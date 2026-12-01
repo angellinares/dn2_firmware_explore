@@ -17,9 +17,10 @@
   at 16 x 16 only; at any size the drawing goes out and back in as rows, a .bin file
   or hex (the unit's column words), or to the animator.
   tools/glyph_editor.html forwards here, for links to the old place.
-  The tool bar, the selection, the fills, the Text and Controls tools and the size picker
-  are shared with the animator (js/glyph-tools/glyph_tools.js, glyph_fills_panel.js,
-  glyph_anim_core.js, glyph_text.js, glyph_font3x5.js, glyph_controls.js).
+  The tool bar, the selection, the fills, the Text and Controls tools, the size picker and
+  the Script panel are shared with the animator (js/glyph-tools/glyph_tools.js,
+  glyph_fills_panel.js, glyph_anim_core.js, glyph_text.js, glyph_font3x5.js,
+  glyph_controls.js, glyph_script.js, glyph_script_panel.js).
 -->
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -36,6 +37,7 @@
   #list button.on { outline: 2px solid var(--accent); }
   #list button.dirty::after { content: "edited"; color: var(--accent); }
   .edit { flex: 1 1 340px; min-width: 0; }
+  .side { flex: 1 1 300px; min-width: 0; max-width: 34rem; }
   .previews { display: flex; gap: .8rem; flex-wrap: wrap; align-items: center; }
   .chip { padding: 8px; border-radius: 6px; display: flex; flex-wrap: wrap; gap: 10px; align-items: center; max-width: 100%; }
   .chip.light { background: #f6f5f2; color: #16181c; }
@@ -121,6 +123,14 @@
         the top left.</p>
     </details>
   </div>
+  <div class="side">
+    <details class="card" open>
+      <summary>Script</summary>
+      <div id="script"></div>
+      <p class="hint">A script draws frames, one command on each line. The preview shows them as you
+        type. Pick a frame with the slider, then put it on the canvas. Undo takes it back.</p>
+    </details>
+  </div>
 </div>
 
 <footer class="site-foot">
@@ -136,6 +146,8 @@
 <script src="js/glyph-tools/glyph_controls.js"></script>
 <script src="js/glyph-tools/glyph_tools.js"></script>
 <script src="js/glyph-tools/glyph_fills_panel.js"></script>
+<script src="js/glyph-tools/glyph_script.js"></script>
+<script src="js/glyph-tools/glyph_script_panel.js"></script>
 <script>
 const G = GlyphAnim;
 const N = G.GLYPH_SIZE;                      // a mod glyph in glyphs.js is N x N
@@ -205,6 +217,7 @@ function drawEdit() {
   $("bug").disabled = !badge || w < 7 || h < 8;
   drawList();
   fills.refresh();
+  script.refresh();
 }
 
 /** Edit the mod glyph `id`, at its own size. */
@@ -263,6 +276,12 @@ const fills = GlyphFills.panel($("fills"), {
   mask: () => ed.mask,
   apply: ([rows]) => set(rows),
   thumb,
+});
+/* The Script panel: a frame it makes goes on the canvas, as one undo step. */
+const script = GlyphScriptPanel.panel($("script"), {
+  size: () => sizeOf(rowsNow()),
+  actions: [{ label: "Put this frame on the canvas", title: "The frame in the preview takes the place of the drawing. Undo takes it back.",
+    run: (fs, i) => { set(fs[i]); status(`Frame ${i + 1} of the script is on the canvas.`); } }],
 });
 const sizeBox = GlyphTools.sizePicker($("size-box"), {
   presets: [[N, N], ...G.SIZES], value: [N, N], label: "Canvas size", ids: { select: "size", w: "size-w", h: "size-h" },

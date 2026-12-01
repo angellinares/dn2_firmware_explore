@@ -97,3 +97,20 @@ details.card > summary::-webkit-details-marker { display: none; }
 /* The file-name option sits in the bar beside Save. */
 .stamp-box { display: contents; }
 .size-box label[hidden] { display: none; }
+
+/* The Script panel: the text box, the message, the preview and the reference. */
+.script-panel { display: grid; gap: .4rem; min-width: 0; }
+.script-text { width: 100%; min-height: 12rem; resize: vertical; font-family: ui-monospace, Consolas, monospace; font-size: 13px;
+               line-height: 1.35; padding: .4rem; background: var(--panel); color: var(--ink); border: 1px solid var(--rule);
+               border-radius: 6px; white-space: pre; overflow: auto; tab-size: 2; }
+.script-msg { margin: 0; font-size: .9rem; color: var(--ink-soft); }
+.script-msg.error { color: var(--accent); font-weight: 600; cursor: pointer; }
+.script-preview { display: grid; gap: .3rem; justify-items: start; }
+.script-preview .bar { margin: 0; }
+.script-preview input[type=range] { width: 8rem; }
+.script-view { border: 1px solid var(--rule); }
+.script-help summary { cursor: pointer; font-weight: 600; font-size: .9rem; }
+.script-ref { display: grid; grid-template-columns: minmax(0, max-content) minmax(0, 1fr); gap: .25rem .8rem; margin: .5rem 0; font-size: .85rem; }
+.script-ref dt code { font-family: ui-monospace, Consolas, monospace; white-space: pre-wrap; word-break: break-word; }
+.script-ref dd { margin: 0; }
+@media (max-width: 480px) { .script-ref { grid-template-columns: minmax(0, 1fr); } .script-ref dd { margin: 0 0 .3rem .8rem; } }

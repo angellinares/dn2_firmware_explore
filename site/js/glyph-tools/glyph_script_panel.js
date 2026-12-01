@@ -1,0 +1,129 @@
+/**
+ * The Script panel of site/glyph-editor.html and site/glyph-animator.html: a text box for a
+ * glyph script (glyph_script.js), a live preview of the frames it makes, and the page's
+ * buttons that take the frames.
+ *
+ * One subject: the panel's elements. The script runs again a moment after each change, and
+ * when the page's canvas size changes. The text stays in the browser's storage. The frames
+ * are ordinary frames: the page puts them in its own list, with its own undo. A classic
+ * script; it sets `GlyphScriptPanel`.
+ */
+(function (root) {
+  "use strict";
+
+  const STORE = "glyph-tools.script";
+
+  /**
+   * The panel in `box`. `o`:
+   *   size(): the canvas size [w, h], or null when there is no canvas yet;
+   *   actions: [{label, title, run(frames, shown)}]: the page's buttons (`shown`: the index of
+   *   the frame in the preview).
+   * Returns { refresh(), run(), get result() }.
+   */
+  function panel(box, o) {
+    const S = root.GlyphScript, doc = box.ownerDocument, win = doc.defaultView;
+    const el = (tag, props = {}, ...kids) => { const n = Object.assign(doc.createElement(tag), props); n.append(...kids); return n; };
+    const css = (v) => win.getComputedStyle(doc.documentElement).getPropertyValue(v).trim();
+    let saved = null;
+    try { saved = win.localStorage?.getItem(STORE); } catch { /* no storage: the example */ }
+
+    const text = el("textarea", { className: "script-text", spellcheck: false, value: saved ?? S.EXAMPLE, rows: 10 });
+    text.setAttribute("aria-label", "Script");
+    text.setAttribute("autocapitalize", "off");
+    text.setAttribute("autocomplete", "off");
+    const msg = el("p", { className: "script-msg" });
+    msg.setAttribute("role", "status");
+    const view = el("canvas", { className: "px script-view" });
+    view.setAttribute("role", "img");
+    const pick = el("input", { type: "range", min: 1, max: 1, value: 1 });
+    pick.setAttribute("aria-label", "Frame in the preview");
+    const caption = el("span", { className: "muted script-frame" });
+    const play = el("button", { type: "button", textContent: "Pause" });
+    const example = el("button", { type: "button", textContent: "Example", title: "Put the example script in the box" });
+    const buttons = (o.actions ?? []).map((a) => {
+      const b = el("button", { type: "button", textContent: a.label });
+      if (a.title) b.title = a.title;
+      b.onclick = () => { if (result?.frames) a.run(result.frames.map((f) => f.slice()), shown); };
+      return b;
+    });
+    const ref = el("dl", { className: "script-ref" });
+    for (const [code, what] of S.REFERENCE) ref.append(el("dt", {}, el("code", { textContent: code })), el("dd", { textContent: what }));
+    const help = el("details", { className: "script-help" }, el("summary", { textContent: "Script reference" }), ref,
+      el("p", { className: "muted", textContent: `One command on each line. Indent the lines of a block under its each or repeat line. `
+        + `The script rounds a position or a size to the nearest whole number. `
+        + `A script makes at most ${S.LIMITS.frames} frames, runs its loops at most ${S.LIMITS.passes} times `
+        + `and stops after ${S.LIMITS.ms} ms.` }));
+    box.classList.add("script-panel");
+    box.replaceChildren(text, msg,
+      el("div", { className: "script-preview" }, view, el("div", { className: "bar" }, play, pick, caption)),
+      el("div", { className: "bar" }, ...buttons, example), help);
+
+    let result = null, key = "", shown = 0, timer = null, wait = null, playing = true;
+
+    function draw() {
+      const f = result?.frames?.[shown];
+      if (!f) { view.width = view.height = 1; return; }
+      const w = f[0].length, h = f.length, s = Math.max(1, Math.min(8, Math.floor(256 / Math.max(w, h * 2))));
+      view.width = w * s; view.height = h * s;
+      const c = view.getContext("2d");
+      c.fillStyle = css("--cell-off"); c.fillRect(0, 0, view.width, view.height);
+      c.fillStyle = css("--ink");
+      f.forEach((r, y) => { for (let x = 0; x < w; x++) if (r[x] === "#") c.fillRect(x * s, y * s, s, s); });
+      caption.textContent = `Frame ${shown + 1} of ${result.frames.length}`;
+      pick.value = shown + 1;
+      view.setAttribute("aria-label", `Preview, frame ${shown + 1} of ${result.frames.length}`);
+    }
+    function animate() {
+      win.clearInterval(timer); timer = null;
+      if (playing && result?.frames?.length > 1) timer = win.setInterval(() => { shown = (shown + 1) % result.frames.length; draw(); }, 125);
+      play.textContent = playing ? "Pause" : "Play";
+    }
+
+    /** Run the script now, at the canvas size. */
+    function run() {
+      const size = o.size();
+      if (!size) { result = null; msg.textContent = "Make or open a drawing first."; draw(); return; }
+      key = `${size[0]}x${size[1]}\n${text.value}`;
+      result = S.run(text.value, { width: size[0], height: size[1] });
+      if (result.error) {
+        msg.textContent = result.error.text; msg.classList.add("error");
+        msg.title = "Click to go to the line";
+      } else {
+        const n = result.frames.length;
+        msg.textContent = `${n} frame${n === 1 ? "" : "s"} of ${size[0]} x ${size[1]}.`;
+        msg.classList.remove("error"); msg.title = "";
+        pick.max = n; shown = Math.min(shown, n - 1);
+      }
+      for (const b of buttons) b.disabled = !result?.frames;
+      draw(); animate();
+    }
+    /** Run again when the text or the size changed since the last run. */
+    function refresh() {
+      const size = o.size();
+      if (!size || key !== `${size[0]}x${size[1]}\n${text.value}`) run();
+    }
+
+    text.addEventListener("input", () => {
+      try { win.localStorage?.setItem(STORE, text.value); } catch { /* kept for this page only */ }
+      win.clearTimeout(wait);
+      wait = win.setTimeout(run, 200);
+    });
+    msg.onclick = () => {
+      const line = result?.error?.line;
+      if (!line) return;
+      const lines = text.value.split("\n"), from = lines.slice(0, line - 1).join("\n").length + (line > 1 ? 1 : 0);
+      text.focus();
+      text.setSelectionRange(from, from + (lines[line - 1] ?? "").length);
+    };
+    pick.oninput = () => { playing = false; shown = +pick.value - 1; draw(); animate(); };
+    play.onclick = () => { playing = !playing; animate(); };
+    example.onclick = () => { text.value = S.EXAMPLE; text.dispatchEvent(new win.Event("input")); };
+
+    run();
+    return { refresh, run, get result() { return result; }, get shown() { return shown; }, text };
+  }
+
+  const api = { panel };
+  if (typeof module === "object" && module.exports) module.exports = api;
+  else root.GlyphScriptPanel = api;
+})(typeof globalThis !== "undefined" ? globalThis : this);

@@ -542,6 +542,15 @@ export const ANIMS = {
     return out;
   }
 
+  /** A 16 x 16 glyph of glyphs.js as the still editor reads and writes it: the head, the id, the 16 rows, the tail. */
+  const GLYPH_EDIT_RE = /(\n  (?:\/\/[^\n]*\n  )?([a-z0-9]+): \[\n)((?:    "[.#]{16}",\n){16})(  \],)/g;
+
+  /** The text of glyphs.js with the 16 rows of each glyph in GLYPHS ({id: rows}); comments and code stay. */
+  function writeStill(source, glyphs) {
+    return source.replace(GLYPH_EDIT_RE, (all, head, id, rows, tail) =>
+      head + glyphs[id].map((r) => `    "${r}",\n`).join("") + tail);
+  }
+
   /** A frame as hex for a URL: each row as hex digits of 4 pixels, rows joined by "-". */
   function rowsToHex(rows) {
     return rows.map((r) => r.padEnd(Math.ceil(r.length / 4) * 4, ".").match(/.{4}/g)
@@ -644,7 +653,7 @@ export const ANIMS = {
   }
 
   const api = { SIZES, GLYPH_SIZE, sizeOk, gif, gifDelay, GIF_COLOURS, parseBlocks, fitRows, framesText, LIMITS, RANGES, knobFrame, blank, valid, serialise, parse, fromJSON, wordsPerColumn,
-    encode, decode, toHex, fromHex, OPS, dissolve, tween, resize, parseStill, rowsToHex, hexToRows,
+    encode, decode, toHex, fromHex, OPS, dissolve, tween, resize, parseStill, GLYPH_EDIT_RE, writeStill, rowsToHex, hexToRows,
     threshold, EASE, move, morph, line, rect, ellipse, constrain, shape, plot,
     maskNone, maskAll, maskEmpty, maskRect, maskInvert, maskCombine, maskBounds, wand, within, flood,
     lift, stamp, paste, FILLS, patternAt, gradientAt, gradientDensity, fill, rangeParams };

@@ -15,10 +15,14 @@
   (the still editor's "Send to animator").
   tools/glyph_animator.html forwards here, for links to the old place.
   The model is js/glyph-tools/glyph_anim_core.js;
-  the tool bar, the selection, the fills, the Text and Controls tools and the Script panel
-  are shared with the still editor (glyph_tools.js, glyph_fills_panel.js, glyph_text.js,
-  glyph_font3x5.js, glyph_controls.js, glyph_script.js, glyph_script_panel.js,
-  css/glyph-tools.css).
+  the tool bar, the selection, the fills, the Text and Controls tools, the Script panel and
+  the Layers panel are shared with the still editor (glyph_tools.js, glyph_fills_panel.js,
+  glyph_text.js, glyph_font3x5.js, glyph_controls.js, glyph_script.js, glyph_script_panel.js,
+  glyph_layers.js, glyph_layers_panel.js, css/glyph-tools.css).
+  Each animation is a stack of layers. A layer is a track: moving (a picture on each frame)
+  or held (one picture on every frame). The tools draw on the active layer; the frame actions
+  act on every moving layer. The strip, the knob, the GIF and every file hold the fused frames.
+  The layers stay in the browser's storage, by animation name, and go out and in as a .json file.
 -->
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -110,7 +114,7 @@
         <button id="undo">Undo</button>
       </div>
       <p class="muted">Pick a tool in the bar, or press its key. Press ? for all the shortcuts.
-        Onion skin shows the previous frame faintly.</p>
+        Onion skin shows the previous frame faintly. The tools draw on the active layer.</p>
     </section>
 
     <section class="card">
@@ -123,6 +127,7 @@
       </div>
       <p class="muted" id="range-note">Shift-click picks a range of frames. Ctrl-click adds or removes one frame.
         A fill then goes on every frame you picked.</p>
+      <p class="muted">The frame actions change every moving layer together. A held layer keeps its picture.</p>
     </section>
 
     <details class="card" open>
@@ -167,6 +172,16 @@
   </div>
 
   <div>
+    <details class="card" open>
+      <summary>Layers</summary>
+      <div id="layers"></div>
+      <p class="muted">The tools draw on the active layer. The frames show the visible layers fused
+        into one picture, from the bottom up. Add lights pixels, Cut makes them dark, Mask shows the
+        layers under it only where it is lit, and Invert flips them. A held layer has one picture on
+        every frame, for a background or a border. The frame actions and Morph change the moving
+        layers. This browser keeps the layers of each animation. Save layers puts them in a .json file.</p>
+    </details>
+
     <section class="card">
       <h2>Knob</h2>
       <input id="knob" type="range" min="0" max="127" value="0" aria-label="Knob value">
@@ -242,7 +257,8 @@
     <p class="muted">The box shows this frame: <code>#</code> is lit and <code>.</code> is dark.
       Paste rows, for example from the Glyph Editor, and apply them. Rows that are smaller go at
       the top left. Rows that are larger are cut to the frame size. To add several frames, paste
-      blocks of rows with a blank line between them.</p>
+      blocks of rows with a blank line between them. With layers, the box shows the fused frame,
+      and the buttons put the rows on the active layer.</p>
   </details>
 </div>
 
@@ -261,10 +277,14 @@
 <script src="js/glyph-tools/glyph_fills_panel.js"></script>
 <script src="js/glyph-tools/glyph_script.js"></script>
 <script src="js/glyph-tools/glyph_script_panel.js"></script>
+<script src="js/glyph-tools/glyph_layers.js"></script>
+<script src="js/glyph-tools/glyph_layers_panel.js"></script>
 <script>
-const G = GlyphAnim;
+const G = GlyphAnim, L = GlyphLayers;
 const $ = (id) => document.getElementById(id);
 let handle = null, anims = {}, savedText = "", name = null, cur = 0, undo = [], timer = null;
+// The layers of the animation shown: {stack, active, solo}. anims[name].frames holds their fuse.
+let lay = null;
 
 const status = (t) => { $("status").textContent = t; };
 const anim = () => anims[name];
@@ -275,9 +295,28 @@ function serialiseAll() { return G.serialise(anims); }
 
 function remember() {
   ed.drop();
-  undo.push(JSON.stringify({ frames: frames(), cur }));
+  undo.push({ lay, cur });
   if (undo.length > 200) undo.shift();
 }
+
+/* ---- the layers: the frames are their fuse, and the browser keeps the stack ---- */
+
+// a failed write says so once, after the note of the action that wrote
+const layerStore = GlyphLayersPanel.store(window, () =>
+  queueMicrotask(() => status(`${$("status").textContent} ${GlyphLayersPanel.LOST}`.trim())));
+const keyOf = (n) => `anim.${n}`;
+/** The picture of the active layer on frame F: the rows the tools draw on. */
+const layerAt = (f = cur) => L.pictureAt(lay.stack[lay.active], f);
+/** The animation's frames from the layers (frame ONLY, when only that frame can have changed), and the layers into the browser's storage. */
+function fuseNow(only = -1) {
+  const a = anim();
+  if (only >= 0 && a.frames.length === L.frameCount(lay.stack)) a.frames[only] = L.fuse(lay.stack, a.width, a.height, only);
+  else a.frames = L.fuseAll(lay.stack, a.width, a.height);
+  layerStore.put(keyOf(name), lay.stack, a.width, a.height);
+}
+const paintAt = (f, rows) => { lay = { ...lay, stack: L.paint(lay.stack, lay.active, f, rows) }; };
+const allHeld = () => lay.stack.every((l) => l.held);
+const heldNote = "Every layer is held, so the animation has one frame. Clear Held on a layer to give it frames.";
 
 function changed() {
   $("save").disabled = serialiseAll() === savedText;
@@ -346,13 +385,13 @@ function drawPreview(index = knobIndex()) {
 }
 
 function drawAll() {
-  if (!name) { $("work").hidden = true; return; }
+  if (!name) { $("work").hidden = true; layers.refresh(); return; }
   $("work").hidden = false;
   cur = Math.min(cur, frames().length - 1);
   picked = new Set([...picked].filter((i) => i < frames().length));
   if (!picked.size) picked.add(cur);
   drawPaint(); drawStrip(); drawMorph();
-  fills.refresh(); script.refresh();
+  fills.refresh(); script.refresh(); layers.refresh();
   if (!timer) drawPreview();
 }
 
@@ -365,27 +404,31 @@ function drawPick() {
 
 const ed = GlyphTools.surface({
   canvas: $("paint"), toolbar: $("toolbar"), context: $("context"), max: 24,
-  frame: () => (name ? frames()[cur] : null),
-  set: (rows) => { frames()[cur] = rows; changed(); },
+  frame: () => (name ? layerAt() : null),
+  // a stroke shows its frame at once; the strip and the files follow when it ends
+  set: (rows) => { paintAt(cur, rows); const a = anim(); a.frames[cur] = L.fuse(lay.stack, a.width, a.height, cur); drawPaint(); },
   begin: () => remember(),
   unbegin: () => undo.pop(),
-  end: () => changed(),
+  // a tool changes this frame only, unless it drew on a held layer, which every frame shows
+  end: () => { fuseNow(lay.stack[lay.active].held ? -1 : cur); changed(); },
   undo: () => undoOnce(),
   onion: () => ($("onion").checked && cur > 0 ? frames()[cur - 1] : null),
   selected: () => name && fills.refresh(),
+  view: (rows) => L.fuse(L.paint(lay.stack, lay.active, cur, rows), rows[0].length, rows.length, cur, lay.solo ? lay.active : -1),
+  shortcuts: GlyphLayersPanel.SHORTCUTS,
 });
 function thumb(canvas, rows) {
   const s = Math.max(1, Math.min(3, Math.floor(48 / Math.max(rows[0].length, rows.length))));
   drawFrame(canvas, rows, s, css("--ink"), css("--off"));
 }
-/** The frames a fill goes on: the picked range, or the frame shown. */
-const fillTargets = () => (picked.size > 1 ? [...picked].sort((p, q) => p - q) : [cur]);
+/** The frames a fill goes on: the picked range, or the frame shown. A held layer has one picture. */
+const fillTargets = () => (picked.size > 1 && !lay.stack[lay.active].held ? [...picked].sort((p, q) => p - q) : [cur]);
 const fills = GlyphFills.panel($("fills"), {
-  targets: () => (name ? fillTargets().map((i) => frames()[i]) : [G.blank(1, 1)]),
+  targets: () => (name ? fillTargets().map((i) => layerAt(i)) : [G.blank(1, 1)]),
   mask: () => ed.mask,
   apply: (out) => {
     const idx = fillTargets();
-    editFrames((fs) => { idx.forEach((i, k) => { fs[i] = out[k]; }); }, { keepPick: true });
+    editFrames(() => { idx.forEach((i, k) => paintAt(i, out[k])); }, { keepPick: true });
     status(`Filled ${idx.length} frame${idx.length === 1 ? "" : "s"}${ed.mask ? ", inside the selection" : ""}.`);
   },
   thumb,
@@ -395,16 +438,47 @@ const fills = GlyphFills.panel($("fills"), {
 const script = GlyphScriptPanel.panel($("script"), {
   size: () => (name ? [anim().width, anim().height] : null),
   actions: [
-    { label: "Replace all frames", title: "The script's frames take the place of all the frames. Undo takes them back.",
-      run: (fs) => { editFrames(() => { anim().frames = fs; cur = 0; }); status(`The animation is now the script's ${fs.length} frames.`); } },
-    { label: "Add after this frame", title: "Put the script's frames after the frame you are on.",
+    { label: "Replace all frames", title: "The script's frames take the place of all the frames of the active layer. Undo takes them back.",
+      run: (fs) => {
+        const a = anim(), l = lay.stack[lay.active], others = lay.stack.some((x, i) => i !== lay.active && !x.held);
+        editFrames(() => { lay = { ...lay, stack: L.setFrames(lay.stack, lay.active, fs, a.width, a.height) }; cur = 0; });
+        status(L.isPlain(lay.stack) ? `The animation is now the script's ${fs.length} frames.`
+          : `${l.name} is now the script's ${fs.length} frames.` + (others ? ` The other moving layers have ${fs.length} frames too.` : ""));
+      } },
+    { label: "Add after this frame", title: "Put the script's frames after the frame you are on, on the active layer.",
       run: (fs) => {
         if (frames().length + fs.length > G.LIMITS.frames) return status(`At most ${G.LIMITS.frames} frames.`);
-        editFrames((all) => { all.splice(cur + 1, 0, ...fs); cur += fs.length; });
+        addFrames(fs);
         status(`Added the script's ${fs.length} frames.`);
       } },
   ],
 });
+
+/* ---- the Layers panel: each action is one undo step; a project file opens on this animation ---- */
+const layers = GlyphLayersPanel.panel($("layers"), {
+  state: () => (name ? lay : null), size: () => [anim().width, anim().height], frame: () => cur, tracks: true,
+  commit: (next, note) => { editFrames(() => { lay = next; }, { keepPick: true }); if (note) status(note); },
+  pick: (i) => { ed.drop(); lay = { ...lay, active: i }; drawAll(); },
+  thumb: (canvas, rows) => thumb(canvas, rows), status,
+  name: () => name,
+  open: openLayers,
+});
+/** An opened project: the layers of this animation when the size is the same, else a new animation. */
+function openLayers(p, file) {
+  const stack = L.evenOut(p.stack), n = stack.length, count = L.frameCount(stack);
+  const what = `${n} layer${n === 1 ? "" : "s"}, ${count} frame${count === 1 ? "" : "s"}`;
+  if (name && p.width === anim().width && p.height === anim().height) {
+    editFrames(() => { lay = { stack, active: n - 1, solo: false }; cur = Math.min(cur, count - 1); });
+    return status(`Opened ${file}: ${what}. Undo takes it back.`);
+  }
+  if (!G.sizeOk(p.width, p.height)) return status(`${file} is ${p.width} x ${p.height}. The animator draws up to ${G.LIMITS.width} x ${G.LIMITS.height}.`);
+  const id = uniqueName(file.slice(0, file.lastIndexOf(".") > 0 ? file.lastIndexOf(".") : file.length));
+  anims[id] = { width: p.width, height: p.height, frames: L.fuseAll(stack, p.width, p.height) };
+  layerStore.put(keyOf(id), stack, p.width, p.height);
+  select(id);
+  changed();
+  status(`Opened ${file} as the new animation ${id}: ${what}.`);
+}
 
 /* ---- the frame range: click, Shift-click a range, Ctrl-click one more or one less ---- */
 let picked = new Set([0]), anchor = 0;
@@ -425,15 +499,14 @@ function pickFrame(i, e = {}) {
 }
 
 document.querySelectorAll("[data-op]").forEach((b) => b.addEventListener("click", () => {
-  remember();
-  frames()[cur] = G.OPS[b.dataset.op](frames()[cur]);
-  changed();
+  editFrames(() => paintAt(cur, G.OPS[b.dataset.op](layerAt())), { keepPick: true });
 }));
 function undoOnce() {
   ed.drop();
   if (!undo.length) return;
-  const s = JSON.parse(undo.pop());
-  anim().frames = s.frames; cur = s.cur;
+  const s = undo.pop();
+  lay = s.lay; cur = s.cur;
+  fuseNow();
   changed();
 }
 $("undo").onclick = undoOnce;
@@ -441,28 +514,38 @@ $("onion").onchange = drawPaint;
 
 /* ---- frames ---- */
 
-/** One undo step over the frames. Adding, deleting or moving frames forgets the picked range. */
+/** One undo step over the layers: FN changes `lay` and `cur`. Adding, deleting or moving frames forgets the picked range. */
 function editFrames(fn, { keepPick = false } = {}) {
   remember();
-  fn(frames());
+  fn();
+  fuseNow();
   if (!keepPick) { picked = new Set([cur]); anchor = cur; }
   changed();
 }
+/** A frame action on every moving layer: STEP(stack) gives the new stack. */
+const frameAction = (step, move = 0) => editFrames(() => { lay = { ...lay, stack: step(lay.stack) }; cur += move; });
+/** New frames after this frame, on the active layer: each other moving layer gets dark frames there. */
+function addFrames(pictures) {
+  const a = anim();
+  editFrames(() => { lay = { ...lay, stack: L.insertFrames(lay.stack, lay.active, cur, pictures, a.width, a.height) }; cur += pictures.length; });
+}
 $("f-add").onclick = () => {
   if (frames().length >= G.LIMITS.frames) return status(`At most ${G.LIMITS.frames} frames.`);
-  editFrames((fs) => { fs.splice(cur + 1, 0, G.blank(anim().width, anim().height)); cur++; });
+  if (allHeld()) return status(heldNote);
+  frameAction((st) => L.insertFrame(st, cur, anim().width, anim().height, false), 1);
 };
 $("f-dup").onclick = () => {
   if (frames().length >= G.LIMITS.frames) return status(`At most ${G.LIMITS.frames} frames.`);
-  editFrames((fs) => { fs.splice(cur + 1, 0, fs[cur].slice()); cur++; });
+  if (allHeld()) return status(heldNote);
+  frameAction((st) => L.insertFrame(st, cur, anim().width, anim().height, true), 1);
 };
 $("f-del").onclick = () => {
   if (frames().length <= 1) return status("An animation needs one frame at least.");
-  editFrames((fs) => { fs.splice(cur, 1); cur = Math.max(0, cur - 1); });
+  frameAction((st) => L.deleteFrame(st, cur), cur > 0 ? -1 : 0);
 };
-$("f-left").onclick = () => cur > 0 && editFrames((fs) => { [fs[cur - 1], fs[cur]] = [fs[cur], fs[cur - 1]]; cur--; });
-$("f-right").onclick = () => cur < frames().length - 1 && editFrames((fs) => { [fs[cur + 1], fs[cur]] = [fs[cur], fs[cur + 1]]; cur++; });
-$("f-prev").onclick = () => cur > 0 && editFrames((fs) => { fs[cur] = fs[cur - 1].slice(); });
+$("f-left").onclick = () => cur > 0 && frameAction((st) => L.moveFrame(st, cur, cur - 1), -1);
+$("f-right").onclick = () => cur < frames().length - 1 && frameAction((st) => L.moveFrame(st, cur, cur + 1), 1);
+$("f-prev").onclick = () => cur > 0 && frameAction((st) => L.copyFrame(st, cur - 1, cur));
 
 /* ---- morph ---- */
 
@@ -508,7 +591,9 @@ function drawMorph() {
   }
   const a = anim(), A = frames()[s.a], B = frames()[s.b];
   const scale = Math.max(1, Math.min(3, Math.floor(48 / Math.max(a.width, a.height))));
-  const list = [["A", A], ...G.morph(A, B, s.count, s).map((f, i) => [String(i + 1), f]), ["B", B]];
+  // each moving layer morphs by itself; the preview shows the fuse of the new frames
+  const between = L.fuseAll(morphed(s), a.width, a.height).slice(s.a + 1, s.a + 1 + s.count);
+  const list = [["A", A], ...between.map((f, i) => [String(i + 1), f]), ["B", B]];
   $("mo-preview").replaceChildren(...list.map(([label, f]) => {
     const fig = document.createElement("figure"), cv = document.createElement("canvas"), cap = document.createElement("figcaption");
     cv.className = "px";
@@ -518,12 +603,14 @@ function drawMorph() {
     return fig;
   }));
 }
+/** The stack with Morph's frames: each moving layer's own in-betweens, from its key frames. */
+const morphed = (s) => L.mapMoving(L.evenOut(lay.stack), (fr) => G.tween(fr, s.a, s.b, s));
 for (const id of ["mo-a", "mo-b", "mo-n", "mo-method", "mo-ease", "mo-spread", "mo-seed"]) $(id).addEventListener("input", drawMorph);
 $("mo-insert").onclick = () => {
   const s = morphSettings(), problem = morphProblem(s);
   if (problem) return status(problem);
   const replaced = s.b - s.a - 1;
-  editFrames(() => { anim().frames = G.tween(frames(), s.a, s.b, s); });
+  editFrames(() => { lay = { ...lay, stack: morphed(s) }; });
   $("mo-b").value = s.a + s.count + 2;
   status(`Inserted ${s.count} frame${s.count === 1 ? "" : "s"} between frames ${s.a + 1} and ${s.a + s.count + 2}` +
     (replaced ? `, in place of ${replaced}.` : "."));
@@ -543,21 +630,18 @@ $("rows-apply").onclick = () => {
   const blocks = readBlocks();
   if (!blocks) return;
   const { frame, trimmed } = G.fitRows(blocks[0], anim().width, anim().height);
-  editFrames((fs) => { fs[cur] = frame; });
+  editFrames(() => paintAt(cur, frame));
   status(`Frame ${cur + 1} is now the rows from the box.${trimNote(trimmed)}` +
     (blocks.length > 1 ? " Only the first block was used: use Add as new frames for the others." : ""));
-  $("rows").value = frame.join("\n");
+  $("rows").value = frames()[cur].join("\n");
 };
 $("rows-add").onclick = () => {
   const blocks = readBlocks();
   if (!blocks) return;
   if (frames().length + blocks.length > G.LIMITS.frames) return status(`At most ${G.LIMITS.frames} frames.`);
   let cut = false;
-  editFrames((fs) => {
-    const add = blocks.map((b) => { const r = G.fitRows(b, anim().width, anim().height); cut ||= r.trimmed; return r.frame; });
-    fs.splice(cur + 1, 0, ...add);
-    cur += add.length;
-  });
+  const add = blocks.map((b) => { const r = G.fitRows(b, anim().width, anim().height); cut ||= r.trimmed; return r.frame; });
+  addFrames(add);
   status(`Added ${blocks.length} frame${blocks.length === 1 ? "" : "s"} after the frame you were on.${trimNote(cut)}`);
 };
 
@@ -595,12 +679,14 @@ $("create").onclick = () => {
   if (!(w >= 1 && w <= G.LIMITS.width && h >= 1 && h <= G.LIMITS.height)) return status("The size is 1 to 128 wide and 1 to 64 high.");
   if (!(count >= 1 && count <= G.LIMITS.frames)) return status("The frame count is 1 to 128.");
   anims[n] = { width: w, height: h, frames: Array.from({ length: count }, () => G.blank(w, h)) };
+  layerStore.drop(keyOf(n));
   select(n);
   changed();
 };
 $("del-anim").onclick = () => {
   if (!name || !confirm(`Delete the animation ${name}?`)) return;
   delete anims[name];
+  layerStore.drop(keyOf(name));
   select(Object.keys(anims)[0] ?? null);
   changed();
 };
@@ -609,6 +695,13 @@ $("pick").onchange = () => select($("pick").value);
 function select(n) {
   ed.drop();
   name = n && anims[n] ? n : null; cur = 0; undo = []; picked = new Set([0]); anchor = 0;
+  lay = null;
+  if (name) {
+    // the layers this browser keeps for the animation, when they still give its frames
+    const a = anim(), r = L.reopen(layerStore.get(keyOf(name)), a.frames, a.width, a.height);
+    lay = { stack: r.stack, active: r.stack.length - 1, solo: false };
+    if (r.stale) status(`The layers kept for ${name} do not give its frames in the file any more, so the frames open as one layer.`);
+  }
   if (timer) $("play").click();
   drawPick(); drawAll(); drawStill();
 }
@@ -666,10 +759,8 @@ function importFrames(bytes) {
   const a = anim();
   const fs = G.decode(bytes, a.width, a.height);
   if (fs.length > G.LIMITS.frames) throw new Error(`${fs.length} frames is more than ${G.LIMITS.frames}`);
-  remember();
-  a.frames = fs; cur = 0;
-  status(`Imported ${fs.length} frames of ${a.width} x ${a.height}.`);
-  changed();
+  editFrames(() => { lay = { ...lay, stack: L.setFrames(lay.stack, lay.active, fs, a.width, a.height) }; cur = 0; });
+  status(`Imported ${fs.length} frames of ${a.width} x ${a.height}` + (L.isPlain(lay.stack) ? "." : ` on the layer ${lay.stack[lay.active].name}.`));
 }
 $("bin-in").onclick = async () => {
   const f = await pickFile(".bin");
@@ -748,6 +839,7 @@ function uniqueName(base) {
 function newFromGlyph(id, rows) {
   const n = uniqueName(id);
   anims[n] = { width: rows[0].length, height: rows.length, frames: [rows.slice()] };
+  layerStore.drop(keyOf(n));
   select(n);
   changed();
   status(`New animation ${n}: frame 1 is the ${id} glyph, ${rows[0].length} x ${rows.length}.`);
@@ -766,12 +858,12 @@ $("still-new").onclick = () => stillId && newFromGlyph(stillId, still[stillId]);
 $("still-insert").onclick = () => {
   if (frames().length >= G.LIMITS.frames) return status(`At most ${G.LIMITS.frames} frames.`);
   const [f, note] = fitted();
-  editFrames((fs) => { fs.splice(cur + 1, 0, f); cur++; });
+  addFrames([f]);
   status(`Inserted ${stillId} as frame ${cur + 1}.${note}`);
 };
 $("still-replace").onclick = () => {
   const [f, note] = fitted();
-  editFrames((fs) => { fs[cur] = f; });
+  editFrames(() => paintAt(cur, f));
   status(`Frame ${cur + 1} is now ${stillId}.${note}`);
 };
 $("still-open").onclick = async () => {

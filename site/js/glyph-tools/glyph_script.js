@@ -244,6 +244,10 @@
     const vars = new Map(), out = [];
     let count = null, frame = null, steps = 0, passes = 0;
     const start = now();
+    if (!prog.body.length) {
+      const message = "The script is empty. Type a command, or pick an example.";
+      return { error: { line: 0, message, text: message, empty: true } };
+    }
 
     const num = (e, line) => {
       if ("num" in e) return e.num;

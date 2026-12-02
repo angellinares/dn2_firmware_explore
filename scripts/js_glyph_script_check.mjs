@@ -112,6 +112,9 @@ const t0 = Date.now(), heavy = S.run("frames 128\neach f:\n  clear\n  circle cen
 ok("128 frames of 128 x 64 run inside the limits", !heavy.error && heavy.frames.length === 128 && Date.now() - t0 < 2000);
 const src = readFileSync(new URL("site/js/glyph-tools/glyph_script.js", ROOT), "utf8");
 ok("the interpreter never runs text as JavaScript: no eval and no Function", !/\beval\s*\(|\bFunction\s*\(|new\s+Function/.test(src));
+ok("an empty script, or one of notes only, makes no frames and says so without a line",
+   ["", "\n  \n", "# a note\n# another"].every((t) => { const e = err(t); return e.empty === true && e.line === 0 && /empty/.test(e.message); })
+   && !one("pixel 0,0").error);
 
 // 6. The centre action (glyph_tools.js).
 const dot = G.plot(G.blank(17, 17), [[0, 0]]);

@@ -43,7 +43,8 @@
     const buttons = (o.actions ?? []).map((a) => {
       const b = el("button", { type: "button", textContent: a.label });
       if (a.title) b.title = a.title;
-      b.onclick = () => { if (result?.frames) a.run(result.frames.map((f) => f.slice()), shown); };
+      // a click in the wait after typing runs the new text first, so the button never takes old frames
+      b.onclick = () => { flush(); if (result?.frames) a.run(result.frames.map((f) => f.slice()), shown); };
       return b;
     });
     const ref = el("dl", { className: "script-ref" });
@@ -60,18 +61,26 @@
 
     let result = null, key = "", shown = 0, timer = null, wait = null, playing = true;
 
+    /** The preview, the slider and the caption, from the result of the last run. */
     function draw() {
-      const f = result?.frames?.[shown];
-      if (!f) { view.width = view.height = 1; return; }
-      const w = f[0].length, h = f.length, s = Math.max(1, Math.min(8, Math.floor(256 / Math.max(w, h * 2))));
+      const all = result?.frames, f = all?.[shown], n = all?.length ?? 0;
+      pick.disabled = n < 2; play.disabled = n < 2;
+      // without frames the box keeps the canvas size, so the page does not jump while the user types
+      const [w, h] = f ? [f[0].length, f.length] : o.size() ?? [1, 1];
+      const s = Math.max(1, Math.min(8, Math.floor(256 / Math.max(w, h * 2))));
       view.width = w * s; view.height = h * s;
       const c = view.getContext("2d");
       c.fillStyle = css("--cell-off"); c.fillRect(0, 0, view.width, view.height);
+      if (!f) {
+        caption.textContent = "No frames";
+        view.setAttribute("aria-label", "Preview, no frames");
+        return;
+      }
       c.fillStyle = css("--ink");
       f.forEach((r, y) => { for (let x = 0; x < w; x++) if (r[x] === "#") c.fillRect(x * s, y * s, s, s); });
-      caption.textContent = `Frame ${shown + 1} of ${result.frames.length}`;
-      pick.value = shown + 1;
-      view.setAttribute("aria-label", `Preview, frame ${shown + 1} of ${result.frames.length}`);
+      caption.textContent = `Frame ${shown + 1} of ${n}`;
+      pick.max = n; pick.value = shown + 1;
+      view.setAttribute("aria-label", `Preview, frame ${shown + 1} of ${n}`);
     }
     function animate() {
       win.clearInterval(timer); timer = null;
@@ -81,18 +90,25 @@
 
     /** Run the script now, at the canvas size. */
     function run() {
+      win.clearTimeout(wait); wait = null;
       const size = o.size();
-      if (!size) { result = null; msg.textContent = "Make or open a drawing first."; draw(); return; }
-      key = `${size[0]}x${size[1]}\n${text.value}`;
-      result = S.run(text.value, { width: size[0], height: size[1] });
-      if (result.error) {
-        msg.textContent = result.error.text; msg.classList.add("error");
-        msg.title = "Click to go to the line";
+      if (!size) {
+        result = null; key = "";
+        msg.textContent = "Make or open a drawing first."; msg.classList.remove("error"); msg.title = "";
       } else {
-        const n = result.frames.length;
-        msg.textContent = `${n} frame${n === 1 ? "" : "s"} of ${size[0]} x ${size[1]}.`;
-        msg.classList.remove("error"); msg.title = "";
-        pick.max = n; shown = Math.min(shown, n - 1);
+        key = `${size[0]}x${size[1]}\n${text.value}`;
+        result = S.run(text.value, { width: size[0], height: size[1] });
+        if (result.error) {
+          const line = result.error.line > 0;
+          msg.textContent = result.error.text;
+          msg.classList.toggle("error", !result.error.empty);
+          msg.title = line ? "Click to go to the line" : "";
+        } else {
+          const n = result.frames.length;
+          msg.textContent = `${n} frame${n === 1 ? "" : "s"} of ${size[0]} x ${size[1]}.`;
+          msg.classList.remove("error"); msg.title = "";
+          shown = Math.min(shown, n - 1);
+        }
       }
       for (const b of buttons) b.disabled = !result?.frames;
       draw(); animate();
@@ -102,12 +118,18 @@
       const size = o.size();
       if (!size || key !== `${size[0]}x${size[1]}\n${text.value}`) run();
     }
+    /** Run a change that still waits for its timer now. */
+    function flush() { if (wait !== null) run(); else refresh(); }
 
     text.addEventListener("input", () => {
       try { win.localStorage?.setItem(STORE, text.value); } catch { /* kept for this page only */ }
       win.clearTimeout(wait);
       wait = win.setTimeout(run, 200);
     });
+    // the colours of the preview follow the theme, also when the preview does not play
+    const scheme = win.matchMedia?.("(prefers-color-scheme: dark)");
+    scheme?.addEventListener?.("change", () => draw());
+    if (win.MutationObserver) new win.MutationObserver(() => draw()).observe(doc.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
     msg.onclick = () => {
       const line = result?.error?.line;
       if (!line) return;
@@ -117,10 +139,17 @@
     };
     pick.oninput = () => { playing = false; shown = +pick.value - 1; draw(); animate(); };
     play.onclick = () => { playing = !playing; animate(); };
-    example.onclick = () => { text.value = S.EXAMPLE; text.dispatchEvent(new win.Event("input")); };
+    example.onclick = () => {
+      // an edit through the browser keeps its undo, so Ctrl+Z brings the user's own script back
+      text.focus(); text.select();
+      let typed = false;
+      try { typed = doc.execCommand?.("insertText", false, S.EXAMPLE) && text.value === S.EXAMPLE; } catch { /* no edit command */ }
+      if (!typed) { text.value = S.EXAMPLE; text.dispatchEvent(new win.Event("input")); }
+      run();
+    };
 
     run();
-    return { refresh, run, get result() { return result; }, get shown() { return shown; }, text };
+    return { refresh, run, flush, get result() { return result; }, get shown() { return shown; }, text };
   }
 
   const api = { panel };

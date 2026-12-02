@@ -174,6 +174,7 @@ let handle = null, source = "", glyphs = {}, saved = {}, current = null, undo = 
 let canvas = G.blank(N, N);
 // The layers of the picture shown: {stack, active, solo}. `canvas` or glyphs[current] holds their fuse.
 let lay = { stack: L.fromFrames([canvas]), active: 0, solo: false };
+let staleNote = "";                            // the last select's note on out-of-date stored layers
 
 const $ = (id) => document.getElementById(id);
 const status = (t) => { $("status").textContent = t; };
@@ -244,7 +245,8 @@ function select(id) {
   canvas = null; current = id; undo = [];
   const r = L.reopen(layerStore.get(keyNow()), [glyphs[id]], N, N, { still: true });
   lay = { stack: r.stack, active: r.stack.length - 1, solo: false };
-  if (r.stale) status(`The layers kept for ${id} do not give its picture in the file any more, so the picture opens as one layer.`);
+  staleNote = r.stale ? `The layers kept for ${id} do not give its picture in the file any more, so the picture opens as one layer.` : "";
+  if (staleNote) status(staleNote);
   drawEdit();
 }
 
@@ -451,6 +453,7 @@ function load(text) {
   const n = Object.keys(glyphs).length;
   status(n ? `${n} glyphs loaded.` : "No glyphs found in that file.");
   if (n) select(current && glyphs[current] ? current : Object.keys(glyphs)[0]);
+  if (n && staleNote) status(`${n} glyphs loaded. ${staleNote}`);
 }
 
 $("open").addEventListener("click", async () => {
@@ -507,7 +510,7 @@ fetch("js/mods/glyphs.js", { cache: "no-store" })
     const kept = canvas && (!isGlyphSize(canvas) || canvas.some((r) => r.includes("#"))) ? { canvas, lay, undo } : null;
     load(text);
     const n = Object.keys(glyphs).length;
-    if (n) status(`${n} glyphs from the site. Save downloads glyphs.js. To save in place, open your copy.`);
+    if (n) status(`${n} glyphs from the site. Save downloads glyphs.js. To save in place, open your copy.` + (kept || !staleNote ? "" : ` ${staleNote}`));
     if (kept) { ({ canvas, lay, undo } = kept); drawEdit(); }
   })
   .catch(() => {});

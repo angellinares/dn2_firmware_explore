@@ -179,16 +179,16 @@ with an error when it goes past one of these limits:
 
 | Limit | Value |
 |---|---|
-| Frames | 128 |
+| Frames | 256 |
 | Loop passes, all loops together | 20000 |
 | Commands run | 200000 |
-| Run time | 400 ms |
+| Run time | 800 ms |
 | A position, a size or a radius | -1024 to 1024 |
 | The length of a text | 200 characters |
 
 - One `shade` line is one command. The time limit stops a `shade` that takes too long.
-- A `shade` of noise on 128 frames of 128 x 64 finishes inside the limits. On a laptop in Chrome it
-  takes about 150 ms.
+- A `shade` of noise on 256 frames of 128 x 64 finishes inside the limits. On a laptop in Chrome it
+  takes about 300 ms.
 - A `repeat` loop over each pixel of 128 x 64 stops at the loop limit after two frames. Use `shade`
   for a value at each pixel.
 

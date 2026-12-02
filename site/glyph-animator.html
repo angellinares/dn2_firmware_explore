@@ -74,7 +74,7 @@
   <div class="bar">
     <input id="new-name" type="text" placeholder="name" size="10" aria-label="Name of the new animation">
     <span id="size-box" class="size-box"></span>
-    <label>Frames <input id="new-n" type="number" min="1" max="128" value="13"></label>
+    <label>Frames <input id="new-n" type="number" min="1" max="256" value="13"></label>
     <button id="create">New</button>
   </div>
 </details>
@@ -677,7 +677,7 @@ $("create").onclick = () => {
   if (!/^[A-Za-z][A-Za-z0-9_]*$/.test(n)) return status("Give a name of letters, digits and _.");
   if (anims[n]) return status(`There is already an animation called ${n}.`);
   if (!(w >= 1 && w <= G.LIMITS.width && h >= 1 && h <= G.LIMITS.height)) return status("The size is 1 to 128 wide and 1 to 64 high.");
-  if (!(count >= 1 && count <= G.LIMITS.frames)) return status("The frame count is 1 to 128.");
+  if (!(count >= 1 && count <= G.LIMITS.frames)) return status(`The frame count is 1 to ${G.LIMITS.frames}.`);
   anims[n] = { width: w, height: h, frames: Array.from({ length: count }, () => G.blank(w, h)) };
   layerStore.drop(keyOf(n));
   select(n);

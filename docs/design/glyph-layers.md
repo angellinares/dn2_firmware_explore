@@ -1,6 +1,6 @@
 # Design: layers in the glyph editor and the glyph animator
 
-Status: a proposal. No code is written.
+Status: the owner agreed with the proposal on 2026-12-02. The model and its tests are written (`site/js/glyph-tools/glyph_layers.js`). The panel and the two pages are not.
 
 ## The problem
 
@@ -80,10 +80,10 @@ The Script panel draws on the active layer. A later step can add two commands, `
 - A browser check of both pages: draw on two layers, change a mode, merge, Undo, reload the page, save and open a project file.
 - The saved `glyphs.js` and `glyph-anims.js` of a layered picture equal the files of the same picture drawn on one layer.
 
-## Decisions for the owner
+## Decisions (the owner, 2026-12-02)
 
-1. The four modes and their names: Add, Cut, Mask, Invert.
-2. The animator's layers as tracks with held layers, or a stack for each frame.
-3. The layers in the browser's storage and a project file, or in the `.js` file.
-4. 16 layers as the limit.
-5. One pull request for both tools, or the editor first and the animator after it.
+1. The four modes are Add, Cut, Mask and Invert.
+2. The animator's layers are tracks, moving or held.
+3. The layers are kept in the browser's storage and in a project file.
+4. The limit is 16 layers.
+5. Both tools come in one pull request.

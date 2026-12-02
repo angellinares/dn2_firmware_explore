@@ -270,7 +270,7 @@
     if (!Array.isArray(data.layers) || !data.layers.length || data.layers.length > MAX_LAYERS) bad(`it does not have 1 to ${MAX_LAYERS} layers`);
     const stack = data.layers.map((l, i) => {
       if (!l || typeof l !== "object" || !isMode(l.mode)) bad(`layer ${i + 1} has no known mode`);
-      if (!Array.isArray(l.frames) || !l.frames.length || l.frames.length > 128) bad(`layer ${i + 1} does not have 1 to 128 pictures`);
+      if (!Array.isArray(l.frames) || !l.frames.length || l.frames.length > 256) bad(`layer ${i + 1} does not have 1 to 256 pictures`);
       if (!l.frames.every((p) => isPicture(p, w, h))) bad(`a picture of layer ${i + 1} is not ${w} x ${h}`);
       if (l.held && l.frames.length !== 1) bad(`the held layer ${i + 1} has more than one picture`);
       return { name: String(l.name ?? `Layer ${i + 1}`).slice(0, 40), mode: l.mode, visible: l.visible !== false, held: !!l.held, frames: l.frames.slice() };

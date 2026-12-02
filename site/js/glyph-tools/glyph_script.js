@@ -14,7 +14,7 @@
 (function (root) {
   "use strict";
 
-  const LIMITS = { frames: 128, passes: 20000, steps: 200000, ms: 400, reach: 1024, text: 200 };
+  const LIMITS = { frames: 256, passes: 20000, steps: 200000, ms: 800, reach: 1024, text: 200 };
   const COMMANDS = ["frames", "each", "repeat", "let", "seed", "clear", "invert", "mirror", "flip", "pixel", "line",
     "rect", "rectangle", "circle", "text", "shade", "shift"];
   /** The functions, with the counts of values that each one takes. */

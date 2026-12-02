@@ -87,8 +87,8 @@ const cases = [
   ["each f:\n  clear", 1, /how many frames/],
   ["let x = ease 0 to 9", 1, /only in the each block/],
   ["frames 2\neach f:\n  let x = ease 0 to 9 wobbly", 3, /no curve called wobbly/],
-  ["frames 0", 1, /Give 1 to 128/],
-  ["frames 129", 1, /Give 1 to 128/],
+  ["frames 0", 1, /Give 1 to 256/],
+  ["frames 257", 1, /Give 1 to 256/],
   ["let width = 3", 1, /word of the language/],
   ["frames 2\neach f:\n  clear\npixel 0,0", 4, /before the each block/],
   ["circle center r=2000", 1, /Keep it between -1024 and 1024/],
@@ -109,7 +109,7 @@ ok("nested loops stop at the command or the pass limit",
    /more than/.test(err("repeat 1000:\n  repeat 1000:\n    clear").message));
 let clock = 0;
 const slow = S.run("repeat 100:\n  clear", { width: 8, height: 8, now: () => (clock += 50) });
-ok("a script that runs too long stops at the time limit", /longer than 400 ms/.test(slow.error?.message ?? ""));
+ok("a script that runs too long stops at the time limit", /longer than 800 ms/.test(slow.error?.message ?? ""));
 const t0 = Date.now(), heavy = S.run("frames 128\neach f:\n  clear\n  circle center r=f filled\n  text \"HELLO\" at f,1\n  shift x=1 wrap", { width: 128, height: 64 });
 ok("128 frames of 128 x 64 run inside the limits", !heavy.error && heavy.frames.length === 128 && Date.now() - t0 < 2000);
 const src = readFileSync(new URL("site/js/glyph-tools/glyph_script.js", ROOT), "utf8");
@@ -213,16 +213,16 @@ const more = [
 const bad2 = more.filter(([s, line, re]) => { const e = err(s); return e.line !== line || !re.test(e.message ?? ""); });
 ok(`every error of seed, the functions and shade names its line (${more.length} cases)`, bad2.length === 0);
 if (bad2.length) for (const [s] of bad2) console.log("     ", JSON.stringify(s), JSON.stringify(err(s)));
-const field = "frames 128\neach f:\n  clear\n  shade noise(x/4, y/4, f/8) dither";
+const field = "frames 256\neach f:\n  clear\n  shade noise(x/4, y/4, f/8) dither";
 const t1 = Date.now(), full = S.run(field, { width: 128, height: 64 });
-ok(`a shade of noise on 128 frames of 128 x 64 finishes inside the limits (${Date.now() - t1} ms of ${S.LIMITS.ms})`,
-   !full.error && full.frames.length === 128);
+ok(`a shade of noise on 256 frames of 128 x 64 finishes inside the limits (${Date.now() - t1} ms of ${S.LIMITS.ms})`,
+   !full.error && full.frames.length === 256);
 const loops = err("frames 128\neach f:\n  repeat 64 as y:\n    repeat 128 as x:\n      let v = noise(x/4, y/4, f/8)", 128, 64);
 ok("noise in a loop over each pixel of 128 x 64 x 128 frames stops at the pass limit, with its line",
    /more than 20000 times/.test(loops.message) && loops.line === 4);
 clock = 0;
 ok("a shade stops at the time limit inside its rows",
-   /longer than 400 ms/.test(S.run("shade noise(x, y)", { width: 128, height: 64, now: () => (clock += 20) }).error?.message ?? ""));
+   /longer than 800 ms/.test(S.run("shade noise(x, y)", { width: 128, height: 64, now: () => (clock += 20) }).error?.message ?? ""));
 ok("the random numbers never come from Math.random", !/Math\.random\s*\(/.test(src));
 
 // Noise and random numbers are values: each place that takes a number takes them (owner, 2026-12-02).

@@ -158,3 +158,9 @@ ok("a 1x GIF of one 11x11 frame, and the delay from the speed", gifMatches({ wid
 const tw = G.tween([G.blank(4, 4), G.blank(4, 4), G.blank(4, 4), G.OPS.invert(G.blank(4, 4))], 0, 3);
 ok("a dissolve fills the frames between, from one key frame toward the other",
    tw[1].join("").split("#").length < tw[2].join("").split("#").length && G.valid({ width: 4, height: 4, frames: tw }));
+
+// 8. The frame limit: the start-up animation of the Digitone II plays 175 frames, so an animation can fill it.
+const many = (n) => ({ width: 128, height: 64, frames: Array.from({ length: n }, () => G.blank(128, 64)) });
+ok("an animation of 175 frames of 128 x 64 is valid and comes back from its .bin bytes",
+   G.valid(many(175)) && G.decode(G.encode(many(175).frames, 128, 64), 128, 64).length === 175);
+ok("256 frames is the limit", G.LIMITS.frames === 256 && G.valid(many(256)) && !G.valid(many(257)));

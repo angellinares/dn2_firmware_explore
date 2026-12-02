@@ -12,7 +12,7 @@
 (function (root) {
   "use strict";
 
-  const LIMITS = { width: 128, height: 64, frames: 128 };
+  const LIMITS = { width: 128, height: 64, frames: 256 };
   const RANGES = { "0x7f00": 0x7f00, "0x8000": 0x8000 };
   /** The frame sizes the pickers offer, [width, height]: common sizes of the unit's frames. */
   const SIZES = [[17, 17], [19, 17], [11, 11], [128, 64]];

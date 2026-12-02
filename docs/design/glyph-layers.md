@@ -35,7 +35,7 @@ A layer has a name, a mode, and a visible switch. The Layers panel lists the sta
 - duplicate
 - delete
 - move up and move down
-- merge down: fuse the layer into the one under it, with the layer's mode
+- merge down: the layer and the one under it become one layer, by the layer's mode
 - fuse all: one layer that holds the picture as shown
 - solo: show the active layer alone while the switch is on
 
@@ -73,7 +73,8 @@ The Script panel draws on the active layer. A later step can add two commands, `
 
 ## Tests
 
-- Node tests of the fuse: each mode against a table of the four input pairs, the order of the stack, a hidden layer, merge down in each mode, fuse all.
+- Node tests of the fuse: each mode against a table of the four input pairs, and the order of the stack.
+- Node tests of a hidden layer, of merge down in each mode, and of fuse all.
 - Node tests of the animator's tracks: a held layer on every frame, frame actions on moving layers, Morph for each layer.
 - A browser check of both pages: draw on two layers, change a mode, merge, Undo, reload the page, save and open a project file.
 - The saved `glyphs.js` and `glyph-anims.js` of a layered picture equal the files of the same picture drawn on one layer.

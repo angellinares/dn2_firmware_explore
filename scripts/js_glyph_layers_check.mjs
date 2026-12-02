@@ -152,6 +152,17 @@ ok("stored layers match the file's pictures, and a file changed elsewhere does n
    && !L.matches(scene, L.fuseAll(L.paint(scene, 0, 0, pic("#...", "####")), W, H), W, H));
 ok("a file with no layers opens as one layer that shows it", same(L.fuseAll(L.fromFrames(f3), W, H), f3) && L.fromFrames([f3[0]])[0].held);
 
+const kept = L.reopen(L.toProject(scene, W, H), L.fuseAll(scene, W, H), W, H);
+ok("reopen gives the stored layers back when they still fuse to the file's frames", kept.kept && !kept.stale && same(kept.stack, scene));
+const changed = L.reopen(L.toProject(scene, W, H), [pic("#...", "...."), pic("....", "...."), pic("....", "....")], W, H);
+const resized = L.reopen(L.toProject(scene, W, H), L.fuseAll(scene, W, H).map((p) => p.map((r) => r + ".")), W + 1, H);
+const junk = L.reopen({ kind: "glyph-layers", version: 1 }, [pic("#...", "....")], W, H, { still: true });
+ok("reopen opens the file's frames as one layer, and says layers were there, when the file changed, the size changed or the entry is bad",
+   changed.stale && !changed.kept && changed.stack.length === 1 && !changed.stack[0].held && changed.stack[0].frames.length === 3
+   && resized.stale && junk.stale && junk.stack[0].held && same(junk.stack[0].frames, [pic("#...", "....")]));
+const none = L.reopen(null, [pic("#...", "....")], W, H, { still: true });
+ok("reopen with nothing stored is one Add layer and no note: the page as it was", !none.stale && !none.kept && L.isPlain(none.stack) && none.stack[0].name === "Layer 1");
+
 // 7. The limit case: 16 layers of 128 x 64 over 128 frames fuse in well under a second.
 const big = Array.from({ length: 16 }, (_, i) => L.layer(`b${i}`, Array.from({ length: 128 }, (_, f) =>
   Array.from({ length: 64 }, (_, y) => Array.from({ length: 128 }, (_, x) => ((x * 7 + y * 3 + f + i) % 5 ? "." : "#")).join(""))),

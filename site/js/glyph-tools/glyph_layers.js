@@ -284,11 +284,28 @@
     return mine.length === pictures.length && mine.every((p, f) => p.join("\n") === pictures[f].join("\n"));
   }
 
+  /**
+   * -> {stack, kept, stale}: the stack to open for a file's PICTURES (W x H, one for each frame).
+   * DATA is the stored project object, or null. The stored layers open when they still fuse to
+   * the pictures (kept); otherwise the pictures open as one Add layer, and stale says that stored
+   * layers were there. STILL: the glyph editor's held layers; else the animator's moving layer.
+   */
+  function reopen(data, pictures, w, h, { still = false } = {}) {
+    const plain = () => (still ? [layer("Layer 1", [pictures[0]])] : [layer("Layer 1", pictures, { held: false })]);
+    if (!data) return { stack: plain(), kept: false, stale: false };
+    let p = null;
+    try { p = fromProject(data); } catch { p = null; }
+    if (!p || p.width !== w || p.height !== h) return { stack: plain(), kept: false, stale: true };
+    const stack = still ? toStill(p.stack) : evenOut(p.stack);
+    if (!matches(stack, pictures, w, h)) return { stack: plain(), kept: false, stale: true };
+    return { stack, kept: true, stale: false };
+  }
+
   const api = {
     MODES, MAX_LAYERS, PROJECT_KIND, PROJECT_VERSION, isMode, blank, sizeOf, blend, layer, fromFrames, frameCount, pictureAt,
     fuse, fuseAll, add, duplicate, remove, move, change, paint, mergeDown, mergeIsExact, flatten, setHeld,
     insertFrame, deleteFrame, moveFrame, copyFrame, mapMoving: eachMoving, evenOut, setFrames, insertFrames, toStill, isPlain,
-    resize, toProject, fromProject, matches,
+    resize, toProject, fromProject, matches, reopen,
   };
   if (typeof module === "object" && module.exports) module.exports = api;
   else root.GlyphLayers = api;

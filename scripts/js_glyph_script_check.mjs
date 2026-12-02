@@ -5,10 +5,12 @@ import { readFileSync } from "node:fs";
 import vm from "node:vm";
 
 const ROOT = new URL("../", import.meta.url);
-const ctx = {};
+// The files run in this context, as in a page: a separate vm context makes each look-up of a
+// global such as Math slow, and the time checks below would then measure the sandbox.
 for (const f of ["glyph_anim_core.js", "glyph_font3x5.js", "glyph_text.js", "glyph_icons.js", "glyph_tools.js", "glyph_script.js"]) {
-  vm.runInNewContext(readFileSync(new URL(`site/js/glyph-tools/${f}`, ROOT), "utf8"), ctx);
+  vm.runInThisContext(readFileSync(new URL(`site/js/glyph-tools/${f}`, ROOT), "utf8"), { filename: f });
 }
+const ctx = globalThis;
 const G = ctx.GlyphAnim, S = ctx.GlyphScript, T = ctx.GlyphTools, X = ctx.GlyphText, I = ctx.GlyphIcons;
 const ok = (name, pass) => { console.log(`${pass ? "OK  " : "FAIL"} ${name}`); if (!pass) process.exitCode = 1; };
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);

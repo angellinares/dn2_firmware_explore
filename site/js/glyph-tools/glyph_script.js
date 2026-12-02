@@ -249,18 +249,40 @@
       return { error: { line: 0, message, text: message, empty: true } };
     }
 
-    const num = (e, line) => {
-      if ("num" in e) return e.num;
+    /**
+     * An expression as a JavaScript closure, made once for each node of the tree. This is not
+     * eval: the closures are fixed code, and the tree only picks which ones join. A loop runs
+     * its values many times, so the speed counts.
+     */
+    const code = new Map();
+    function compile(e, line) {
+      if ("num" in e) { const v = e.num; return () => v; }
       if ("name" in e) {
-        if (e.name === "width") return W;
-        if (e.name === "height") return H;
-        if (!vars.has(e.name)) throw new ScriptError(line, `The name "${e.name}" has no value. Set it first, as in let ${e.name} = 1`);
-        return vars.get(e.name);
+        const n = e.name;
+        if (n === "width") return () => W;
+        if (n === "height") return () => H;
+        return () => {
+          const v = vars.get(n);
+          if (v === undefined) throw new ScriptError(line, `The name "${n}" has no value. Set it first, as in let ${n} = 1`);
+          return v;
+        };
       }
-      if (e.op === "neg") return -num(e.a, line);
-      const a = num(e.a, line), b = num(e.b, line);
-      if ((e.op === "/" || e.op === "%") && b === 0) throw new ScriptError(line, "A division by 0 has no answer.");
-      return e.op === "+" ? a + b : e.op === "-" ? a - b : e.op === "*" ? a * b : e.op === "/" ? a / b : a - b * Math.floor(a / b);
+      const a = compile(e.a, line);
+      if (e.op === "neg") return () => -a();
+      const b = compile(e.b, line);
+      const nonZero = (v) => { if (v === 0) throw new ScriptError(line, "A division by 0 has no answer."); return v; };
+      switch (e.op) {
+        case "+": return () => a() + b();
+        case "-": return () => a() - b();
+        case "*": return () => a() * b();
+        case "/": return () => { const p = a(); return p / nonZero(b()); };
+        default: return () => { const p = a(), q = nonZero(b()); return p - q * Math.floor(p / q); };
+      }
+    }
+    const num = (e, line) => {
+      let f = code.get(e);
+      if (!f) { f = compile(e, line); code.set(e, f); }
+      return f();
     };
     /** A whole number: rounded to the nearest, .5 up, and kept near the canvas. */
     const whole = (e, line, what) => {

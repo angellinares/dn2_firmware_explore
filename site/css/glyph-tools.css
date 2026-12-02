@@ -128,4 +128,4 @@ details.card > summary::-webkit-details-marker { display: none; }
 .layer-mode { flex: none; }
 .layer-switch { font-size: .9rem; min-height: 36px; }
 .layers-panel .bar { margin: .25rem 0; }
-.layer-note { margin: .2rem 0 0; }
+.layer-note { margin: .2rem 0 .7rem; }

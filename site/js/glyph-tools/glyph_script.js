@@ -7,17 +7,72 @@
  * or the error. The text never runs as JavaScript: a tokenizer, a parser and a tree-walking
  * interpreter read it. A script has limits on its frames, its loop passes, its commands and
  * its run time, so it cannot stop the page. The shapes come from glyph_anim_core.js and the
- * text from the 3 x 5 font (glyph_font3x5.js). A classic script; it sets `GlyphScript`.
+ * text from the 3 x 5 font (glyph_font3x5.js). The random numbers and the noise come from a
+ * seed, so a script gives the same frames on every run and in every browser (no Math.random).
+ * A classic script; it sets `GlyphScript`.
  */
 (function (root) {
   "use strict";
 
   const LIMITS = { frames: 128, passes: 20000, steps: 200000, ms: 400, reach: 1024, text: 200 };
-  const COMMANDS = ["frames", "each", "repeat", "let", "clear", "invert", "mirror", "flip", "pixel", "line",
-    "rect", "rectangle", "circle", "text", "shift"];
-  const BUILT_IN = ["width", "height", "center", "centre"];
+  const COMMANDS = ["frames", "each", "repeat", "let", "seed", "clear", "invert", "mirror", "flip", "pixel", "line",
+    "rect", "rectangle", "circle", "text", "shade", "shift"];
+  /** The functions, with the counts of values that each one takes. */
+  const FUNCTIONS = { rand: [0, 2], randint: [2], noise: [1, 2, 3] };
+  const BUILT_IN = ["width", "height", "center", "centre", ...Object.keys(FUNCTIONS)];
   /** The words inside commands: a name cannot be one of them. */
-  const WORDS = ["to", "at", "as", "size", "filled", "dark", "wrap", "ease"];
+  const WORDS = ["to", "at", "as", "size", "filled", "dark", "wrap", "ease", "dither"];
+  /** The seed of a script that has no seed line. */
+  const DEFAULT_SEED = 1;
+
+  /* ---- random numbers and noise ---- */
+
+  /**
+   * The mulberry32 generator (Tommy Ettinger's public-domain 32-bit generator): a function that
+   * gives the next number from 0 up to 1 (never 1) on each call. It uses integer arithmetic
+   * only, so all browsers give the same numbers for the same seed.
+   */
+  function generator(seed) {
+    let a = seed >>> 0;
+    return () => {
+      a = (a + 0x6d2b79f5) >>> 0;
+      let t = Math.imul(a ^ (a >>> 15), a | 1);
+      t = (t + Math.imul(t ^ (t >>> 7), t | 61)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  }
+
+  /**
+   * Ken Perlin's improved gradient noise (2002) in 3 dimensions. The generator shuffles the
+   * permutation table (Fisher-Yates) from `seed`. Returns noise(x, y, z) from 0 to 1: the
+   * classic value n as (n + 1) / 2, held inside 0 to 1. It is 0.5 at each whole-number point.
+   */
+  function noiseField(seed) {
+    const next = generator(seed), q = Array.from({ length: 256 }, (_, i) => i);
+    for (let i = 255; i > 0; i--) { const j = Math.floor(next() * (i + 1)); [q[i], q[j]] = [q[j], q[i]]; }
+    const p = new Uint8Array(512);
+    for (let i = 0; i < 512; i++) p[i] = q[i & 255];
+    const fade = (t) => t * t * t * (t * (t * 6 - 15) + 10);
+    const lerp = (t, a, b) => a + t * (b - a);
+    const grad = (h, x, y, z) => {
+      h &= 15;
+      const u = h < 8 ? x : y, v = h < 4 ? y : h === 12 || h === 14 ? x : z;
+      return ((h & 1) ? -u : u) + ((h & 2) ? -v : v);
+    };
+    return (x, y = 0, z = 0) => {
+      const fx = Math.floor(x), fy = Math.floor(y), fz = Math.floor(z);
+      const X = fx & 255, Y = fy & 255, Z = fz & 255;
+      x -= fx; y -= fy; z -= fz;
+      const u = fade(x), v = fade(y), w = fade(z);
+      const A = p[X] + Y, AA = p[A] + Z, AB = p[A + 1] + Z, B = p[X + 1] + Y, BA = p[B] + Z, BB = p[B + 1] + Z;
+      const n = lerp(w,
+        lerp(v, lerp(u, grad(p[AA], x, y, z), grad(p[BA], x - 1, y, z)),
+          lerp(u, grad(p[AB], x, y - 1, z), grad(p[BB], x - 1, y - 1, z))),
+        lerp(v, lerp(u, grad(p[AA + 1], x, y, z - 1), grad(p[BA + 1], x - 1, y, z - 1)),
+          lerp(u, grad(p[AB + 1], x, y - 1, z - 1), grad(p[BB + 1], x - 1, y - 1, z - 1))));
+      return Math.min(1, Math.max(0, (n + 1) / 2));
+    };
+  }
 
   /** An error that names its line. */
   class ScriptError extends Error {
@@ -99,9 +154,33 @@
         }
         if (t.t === "word") {
           if (t.v === "center" || t.v === "centre") r.fail("center is a point. Use it in place of x,y, or use width/2 and height/2.");
+          if (toks[p + 1]?.t === "(") return r.call();
+          if (FUNCTIONS[t.v]) r.fail(`${t.v} is a function. Put its values in ( ), as in ${t.v === "noise" ? "noise(x/4, y/4)" : t.v + "(0, 10)"}`);
           p++; return { name: t.v };
         }
         r.fail(`Put a number or a name here, not "${t.t === "str" ? t.v : t.t}".`);
+      },
+      /** A function and its values in ( ), as in noise(x/4, y/4). */
+      call() {
+        const fn = toks[p].v, counts = FUNCTIONS[fn];
+        if (!counts) r.fail(`There is no function called ${fn}. The functions are ${Object.keys(FUNCTIONS).join(", ")}.`);
+        p += 2;
+        const args = [];
+        if (toks[p]?.t !== ")") {
+          for (;;) {
+            args.push(r.expr());
+            if (toks[p]?.t !== ",") break;
+            p++;
+          }
+        }
+        if (toks[p]?.t !== ")") r.fail(`The ( after ${fn} has no closing ).`);
+        p++;
+        if (!counts.includes(args.length)) {
+          const usage = { rand: "no values or two, as in rand() or rand(0, 10)", randint: "two values, as in randint(0, 15)",
+            noise: "one, two or three values, as in noise(x/4, y/4, f/8)" }[fn];
+          r.fail(`${fn} takes ${usage}.`);
+        }
+        return { fn, args };
       },
       /** A point: x,y or the word center. */
       point() {
@@ -140,6 +219,11 @@
     const s = { cmd, line: r.line };
     switch (cmd) {
       case "frames": s.n = r.expr(); r.options([], []); break;
+      case "seed": if (r.done()) r.fail("Give the seed, as in seed 7"); s.n = r.expr(); r.options([], []); break;
+      case "shade":
+        if (r.done()) r.fail("Give a value for each pixel, as in shade noise(x/4, y/4) dither");
+        s.e = r.expr(); s.o = r.options(["dither", "dark"], []);
+        break;
       case "each": s.v = r.word("a name for the frame number, for example each f:"); r.expect(":", "a colon at the end, as in each f:"); break;
       case "repeat":
         s.n = r.expr();
@@ -248,15 +332,39 @@
       const message = "The script is empty. Type a command, or pick an example.";
       return { error: { line: 0, message, text: message, empty: true } };
     }
+    // The seed: a seed line sets it. rand goes on along one sequence. noise reads a table made from it.
+    let seed = DEFAULT_SEED, random = generator(seed), field = null;
+    const fields = new Map();
+    const roundWhole = (v) => Math.floor(v + 0.5);
+    const finite = (v, fn, line) => { if (!Number.isFinite(v)) throw new ScriptError(line, `A value of ${fn} is too large.`); return v; };
+    function noiseAt(x, y, z) {
+      if (!field) {
+        field = fields.get(seed) ?? noiseField(seed);
+        if (fields.size < 256) fields.set(seed, field);
+      }
+      return field(x, y, z);
+    }
 
     /**
      * An expression as a JavaScript closure, made once for each node of the tree. This is not
-     * eval: the closures are fixed code, and the tree only picks which ones join. A loop runs
-     * its values many times, so the speed counts.
+     * eval: the closures are fixed code, and the tree only picks which ones join. A shade runs
+     * its value once for each pixel, so the speed counts.
      */
     const code = new Map();
     function compile(e, line) {
       if ("num" in e) { const v = e.num; return () => v; }
+      if ("fn" in e) {
+        const [a, b, c] = e.args.map((x) => compile(x, line)), fn = e.fn;
+        if (fn === "rand") return a ? () => { const lo = finite(a(), fn, line); return lo + (finite(b(), fn, line) - lo) * random(); } : () => random();
+        if (fn === "randint") {
+          return () => {
+            const p = finite(a(), fn, line), q = finite(b(), fn, line);
+            const lo = roundWhole(Math.min(p, q)), hi = roundWhole(Math.max(p, q));
+            return lo + Math.floor(random() * (hi - lo + 1));
+          };
+        }
+        return () => noiseAt(finite(a(), fn, line), b ? finite(b(), fn, line) : 0, c ? finite(c(), fn, line) : 0);
+      }
       if ("name" in e) {
         const n = e.name;
         if (n === "width") return () => W;
@@ -330,6 +438,28 @@
               vars.set(s.v, a + (b - a) * G.EASE[s.curve](t));
             }
             break;
+          case "seed": {
+            const v = num(s.n, line);
+            if (!Number.isFinite(v)) throw new ScriptError(line, "The seed is too large.");
+            seed = roundWhole(v) >>> 0; random = generator(seed); field = null;
+            break;
+          }
+          case "shade": {
+            // x and y are the pixel's place while the value runs. The script's own x and y come back after.
+            const kept = ["x", "y"].filter((n) => vars.has(n)).map((n) => [n, vars.get(n)]);
+            const v = o.dark ? 0 : 1;
+            for (let y = 0; y < H; y++) {
+              if (now() - start > L.ms) throw new ScriptError(line, `The script took longer than ${L.ms} ms. Make it smaller.`);
+              vars.set("y", y);
+              for (let x = 0; x < W; x++) {
+                vars.set("x", x);
+                if (num(s.e, line) > (o.dither ? G.threshold(x, y) : 0.5)) pic[y * W + x] = v;
+              }
+            }
+            vars.delete("x"); vars.delete("y");
+            for (const [n, val] of kept) vars.set(n, val);
+            break;
+          }
           case "clear": pic.fill(0); break;
           case "invert": for (let i = 0; i < pic.length; i++) pic[i] ^= 1; break;
           case "mirror": { const next = new Uint8Array(W * H); for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) next[y * W + x] = pic[y * W + W - 1 - x]; pic = next; break; }
@@ -424,12 +554,17 @@
     ["repeat 4 as i:", "Do the indented lines 4 times. i is 0, 1, 2 and 3."],
     ["let r = f/2 + 1", "Give a name to a value. Use + - * / % and ( )."],
     ["let x = ease 0 to 10 sine-inout", "In each, a value that goes from 0 on the first frame to 10 on the last."],
+    ["seed 7", "Start the random numbers and the noise from 7. Without a seed line, the seed is 1."],
+    ["rand(0, 10)", "A random number from 0 up to 10, never 10. rand() goes from 0 up to 1."],
+    ["randint(0, 15)", "A random whole number from 0 to 15, both included."],
+    ["noise(x/4, y/4, f/8)", "Smooth noise from 0 to 1, with one, two or three values. It is 0.5 at whole numbers, so divide them."],
     ["clear", "Make all pixels dark."],
     ["pixel 3,4", "Light one pixel."],
     ["line 0,8 to 15,8", "A line from one point to another."],
     ["rect 2,2 to 9,6", "A rectangle from one corner to the other. Also: rect 2,2 size 8,5"],
     ["circle center r=4", "A circle round a point, with the radius r."],
     ['text "HI" at 1,1', "Text in the 3 x 5 font, its top left at the point. At center, the text is centred."],
+    ["shade noise(x/4, y/4) dither", "Light each pixel where the value is more than 0.5. x and y are the pixel's place. dither gives grey levels."],
     ["filled, dark", "After a shape: filled fills it, dark draws it dark."],
     ["shift x=1 y=-1", "Move the picture. Add wrap to bring the pixels in at the other side."],
     ["mirror, flip, invert", "Mirror left to right, flip top to bottom, or swap lit and dark."],
@@ -439,7 +574,15 @@
 
   const EXAMPLE = "frames 12\neach f:\n  clear\n  circle center r=f/2\n  line 0,8 to f,8\n  shift x=1\n";
 
-  const api = { LIMITS, COMMANDS, WORDS, REFERENCE, EXAMPLE, ScriptError, tokens, parse, run };
+  /** The examples of the panel: [name, script]. */
+  const EXAMPLES = [
+    ["Growing circle", EXAMPLE],
+    ["Moving cloud", "# noise in x, y and time: a cloud that moves\n# add dither for grey levels\nframes 32\neach f:\n  clear\n  shade noise(x/4, y/4, f/8)\n"],
+    ["Stars", "# the same stars on each frame, and a new spark on each frame\nframes 8\neach f:\n  clear\n  seed 3\n"
+      + "  repeat 10:\n    pixel randint(0, width - 1), randint(0, height - 1)\n  seed 3 + f\n  circle randint(2, width - 3), randint(2, height - 3) r=1\n"],
+  ];
+
+  const api = { LIMITS, COMMANDS, FUNCTIONS, WORDS, DEFAULT_SEED, REFERENCE, EXAMPLE, EXAMPLES, ScriptError, tokens, parse, run, generator, noiseField };
   if (typeof module === "object" && module.exports) module.exports = api;
   else root.GlyphScript = api;
 })(typeof globalThis !== "undefined" ? globalThis : this);

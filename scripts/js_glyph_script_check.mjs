@@ -135,3 +135,92 @@ const keys = [...T.TOOLS, ...T.TOGGLES, ...T.ACTIONS].map((t) => t.key).filter(B
 ok("the centre actions have 16 x 16 icons, C is their key, no tool shares it, and the help lists it",
    T.ACTIONS.length === 3 && T.ACTIONS.every((a) => I.ICONS[a.id]?.length === 16 && I.ICONS[a.id].every((r) => /^[.#]{16}$/.test(r)))
    && T.ACTIONS[0].key === "C" && new Set(keys).size === keys.length && T.SHORTCUTS.some(([k]) => k === "C"));
+
+// 7. Random numbers: the seed, rand and randint (mulberry32).
+const seq = (seed, n = 5) => { const g = S.generator(seed); return Array.from({ length: n }, g); };
+ok("the generator gives a pinned sequence for seed 1, the same on a second run, and another for seed 2",
+   same(seq(1), [0.6270739405881613, 0.002735721180215478, 0.5274470399599522, 0.9810509674716741, 0.9683778982143849])
+   && same(seq(1, 50), seq(1, 50)) && seq(2)[0] !== seq(1)[0] && S.DEFAULT_SEED === 1);
+const many = seq(12345, 100000);
+ok("the generator stays from 0 up to 1, and each tenth gets its share",
+   many.every((v) => v >= 0 && v < 1) && Array.from({ length: 10 }, (_, k) => many.filter((v) => Math.floor(v * 10) === k).length).every((c) => c > 9500 && c < 10500));
+const xs = (body, n = 200, w = 8) => { const r = one(`frames 1\nrepeat ${n} as i:\n  ${body}`, w, 1); return r.error ?? r; };
+const values = (expr, n = 120, seedLine = "") => {
+  // the value of expr, read back as the x of one pixel on a 1-row canvas of 1024 cells
+  const out = [];
+  const r = S.run(`${seedLine}\nframes ${n}\neach f:\n  clear\n  pixel ${expr}, 0`, { width: 1024, height: 1 });
+  if (r.error) return r.error;
+  for (const f of r.frames) out.push(f[0].indexOf("#"));
+  return out;
+};
+const ints = values("randint(3, 9)");
+ok("randint gives whole numbers from the first value to the second, both included",
+   ints.every((v) => v >= 3 && v <= 9) && new Set(ints).size === 7 && same(values("randint(9, 3)"), ints));
+const reals = values("rand(0, 10) * 100");
+ok("rand(a, b) stays from a up to b; rand() from 0 up to 1",
+   reals.every((v) => v >= 0 && v <= 1000) && Math.max(...reals) > 900 && values("rand() * 1000").every((v) => v >= 0 && v <= 1000) && !xs("let r = rand()").error);
+ok("the same script gives the same numbers on every run; with no seed line the seed is 1; another seed gives others",
+   same(values("randint(0, 1000)"), values("randint(0, 1000)")) && same(values("randint(0, 1000)"), values("randint(0, 1000)", 120, "seed 1"))
+   && !same(values("randint(0, 1000)"), values("randint(0, 1000)", 120, "seed 2")));
+const dots = (seedLine) => S.run(`frames 4\neach f:\n  clear\n  ${seedLine}\n  repeat 6:\n    pixel randint(0, 15), randint(0, 15)`, { width: 16, height: 16 }).frames;
+const still = dots("seed 7"), fresh = dots("seed 7 + f"), running = S.run("seed 7\nframes 4\neach f:\n  clear\n  repeat 6:\n    pixel randint(0, 15), randint(0, 15)", { width: 16, height: 16 }).frames;
+ok("seed 7 in each gives the same scatter on each frame; seed 7 + f gives frame k the scatter of seed 7 + k; one seed above each runs on",
+   still.every((f) => same(f, still[0])) && new Set(fresh.map((f) => f.join())).size === 4
+   && same(fresh[2], dots("seed 9")[0]) && new Set(running.map((f) => f.join())).size === 4 && same(running[0], still[0]));
+
+// 8. Noise (improved Perlin noise) and shade.
+const nf = S.noiseField(1), nf2 = S.noiseField(1), nf3 = S.noiseField(2);
+let nlo = 1, nhi = 0, step = 0;
+for (let i = 0; i < 20000; i++) {
+  const x = i * 0.0731, y = (i * 0.1937) % 53, z = (i * 0.0417) % 17, v = nf(x, y, z);
+  nlo = Math.min(nlo, v); nhi = Math.max(nhi, v);
+  step = Math.max(step, Math.abs(nf(x + 0.01, y, z) - v), Math.abs(nf(x, y + 0.01, z) - v), Math.abs(nf(x, y, z + 0.01) - v));
+}
+ok(`noise stays from 0 to 1 and uses most of it (${nlo.toFixed(2)} to ${nhi.toFixed(2)})`, nlo >= 0 && nhi <= 1 && nlo < 0.2 && nhi > 0.8);
+ok(`noise is smooth: a step of 0.01 changes it by less than 0.02 (most ${step.toFixed(4)})`, step < 0.02);
+ok("noise is 0.5 at each whole-number point, the same for the same seed, and other for another seed; a pinned value",
+   [[0, 0, 0], [3, 7, 1], [-2, 5, 9]].every(([x, y, z]) => nf(x, y, z) === 0.5)
+   && [[0.3, 1.7, 2.2], [9.1, 0.4, 5.5]].every(([x, y, z]) => nf(x, y, z) === nf2(x, y, z) && nf(x, y, z) !== nf3(x, y, z))
+   && Math.abs(nf(0.5, 0.25, 0.125) - 0.40271202102303505) < 1e-12 && nf(1.3, 2.7) === nf(1.3, 2.7, 0) && nf(3.1) === nf(3.1, 0, 0));
+const cloud = S.run(S.EXAMPLES.find(([n]) => n === "Moving cloud")[1], { width: 16, height: 16 });
+ok("the cloud example makes 32 frames of 16 x 16, each part lit, each next frame close to the one before",
+   !cloud.error && cloud.frames.length === 32 && cloud.frames.every((f) => lit(f) > 20 && lit(f) < 236)
+   && cloud.frames.slice(1).every((f, i) => f.join("").split("").filter((c, k) => c !== cloud.frames[i].join("")[k]).length < 60)
+   && same(cloud, S.run(S.EXAMPLES.find(([n]) => n === "Moving cloud")[1], { width: 16, height: 16 })));
+ok("noise does not move the random numbers on, and a seed line changes the noise",
+   same(values("rand() * 1000"), values("rand() * 1000 + noise(f/3) * 0")) && !same(last("shade noise(x/3, y/3)", 16, 16), last("seed 2\nshade noise(x/3, y/3)", 16, 16)));
+ok("shade lights each pixel where the value is more than 0.5; dark draws dark; dither gives the Bayer share",
+   same(last("shade x/width"), Array(5).fill(".....###")) && same(last("invert\nshade y/2 dark", 3, 3), ["###", "###", "..."])
+   && lit(last("shade 0.5 dither", 8, 8)) === 32 && lit(last("shade 0.25 dither", 8, 8)) === 16 && lit(last("shade 0.5", 8, 8)) === 0);
+ok("in shade, x and y are the pixel's place; the script's own x and y come back after",
+   same(at(last("let x = 3\nlet y = 2\nshade 1 dark\npixel x,y")), [[3, 2]]) && err("shade 1\npixel x,0").line === 2);
+
+// 9. The errors and the limits of the additions.
+const more = [
+  ["seed", 1, /Give the seed/],
+  ["let r = rand(1)", 1, /rand takes no values or two/],
+  ["let r = randint()", 1, /randint takes two values/],
+  ["let r = noise()", 1, /noise takes one, two or three values/],
+  ["let r = noise(1, 2, 3, 4)", 1, /noise takes one, two or three/],
+  ["let r = wobble(1)", 1, /no function called wobble/],
+  ["let noise = 1", 1, /word of the language/],
+  ["pixel rand, 1", 1, /rand is a function/],
+  ["shade", 1, /Give a value for each pixel/],
+  ["shade noise(x, y", 1, /has no closing/],
+  ["shade 1 blur", 1, /"blur" does not go here/],
+  ["clear\nseed 1/0", 2, /division by 0/],
+];
+const bad2 = more.filter(([s, line, re]) => { const e = err(s); return e.line !== line || !re.test(e.message ?? ""); });
+ok(`every error of seed, the functions and shade names its line (${more.length} cases)`, bad2.length === 0);
+if (bad2.length) for (const [s] of bad2) console.log("     ", JSON.stringify(s), JSON.stringify(err(s)));
+const field = "frames 128\neach f:\n  clear\n  shade noise(x/4, y/4, f/8) dither";
+const t1 = Date.now(), full = S.run(field, { width: 128, height: 64 });
+ok(`a shade of noise on 128 frames of 128 x 64 finishes inside the limits (${Date.now() - t1} ms of ${S.LIMITS.ms})`,
+   !full.error && full.frames.length === 128);
+const loops = err("frames 128\neach f:\n  repeat 64 as y:\n    repeat 128 as x:\n      let v = noise(x/4, y/4, f/8)", 128, 64);
+ok("noise in a loop over each pixel of 128 x 64 x 128 frames stops at the pass limit, with its line",
+   /more than 20000 times/.test(loops.message) && loops.line === 4);
+clock = 0;
+ok("a shade stops at the time limit inside its rows",
+   /longer than 400 ms/.test(S.run("shade noise(x, y)", { width: 128, height: 64, now: () => (clock += 20) }).error?.message ?? ""));
+ok("the random numbers never come from Math.random", !/Math\.random\s*\(/.test(src));

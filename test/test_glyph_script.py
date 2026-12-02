@@ -1,6 +1,6 @@
 """The glyph script and the centre action of the glyph editor and animator
 (`site/js/glyph-tools/glyph_script.js`, `centreShift` in `glyph_tools.js`): the parser, the
-interpreter, the errors and the limits. The Script panel
+interpreter, the random numbers, the noise, the errors and the limits. The Script panel
 (`glyph_script_panel.js`) on a small fake page. `scripts/js_glyph_script_check.mjs` and
 `scripts/js_glyph_script_panel_check.mjs` run them under node."""
 
@@ -25,7 +25,7 @@ def _node(harness, count):
 
 
 def test_the_script_and_the_centre_action_under_node():
-    _node(HARNESS, 28)
+    _node(HARNESS, 46)
 
 
 def test_the_script_panel_on_a_fake_page():

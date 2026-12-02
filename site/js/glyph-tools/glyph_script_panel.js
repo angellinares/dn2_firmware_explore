@@ -52,6 +52,7 @@
     const help = el("details", { className: "script-help" }, el("summary", { textContent: "Script reference" }), ref,
       el("p", { className: "muted", textContent: `One command on each line. Indent the lines of a block under its each or repeat line. `
         + `The script rounds a position or a size to the nearest whole number. `
+        + `The random numbers and the noise come from the seed, so a script makes the same frames each time. `
         + `A script makes at most ${S.LIMITS.frames} frames, runs its loops at most ${S.LIMITS.passes} times `
         + `and stops after ${S.LIMITS.ms} ms.` }));
     box.classList.add("script-panel");

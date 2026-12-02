@@ -224,3 +224,22 @@ clock = 0;
 ok("a shade stops at the time limit inside its rows",
    /longer than 400 ms/.test(S.run("shade noise(x, y)", { width: 128, height: 64, now: () => (clock += 20) }).error?.message ?? ""));
 ok("the random numbers never come from Math.random", !/Math\.random\s*\(/.test(src));
+
+// Noise and random numbers are values: each place that takes a number takes them (owner, 2026-12-02).
+const moves = (body) => {
+  const r = S.run(`frames 8
+each f:
+  clear
+  ${body}`, { width: 16, height: 16 });
+  return !r.error && new Set(r.frames.map((fr) => fr.join(""))).size > 1;
+};
+ok("noise drives a radius, a coordinate, a line's end, a size, a shift, a text's place, a repeat count and a seed",
+   ["circle center r=1 + noise(f/3) * 6", "pixel noise(f/4) * 15, noise(f/4, 9) * 15", "line 0,8 to 15, noise(f/5) * 15",
+    "rect 2,2 size 2 + noise(f/3) * 10, 3 filled", "rect 4,4 to 9,9 filled
+  shift x=noise(f/2) * 6 - 3 wrap",
+    "text \"HI\" at noise(f/4) * 8, 5", "let n = 1 + noise(f/3) * 6
+  repeat n as i:
+    pixel i * 2, 3",
+    "seed noise(f/3) * 100
+  pixel randint(0, 15), randint(0, 15)",
+    "shade noise(x/4, y/4, f/8) * 0.6 + noise(x/9, f/5) * 0.4"].every(moves));

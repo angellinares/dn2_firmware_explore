@@ -104,6 +104,7 @@ The language is our own, with one command on each line. Indented lines make a bl
 | `rand(0, 10)` | A random number from 0 up to 10, never 10. `rand()` goes from 0 up to 1. |
 | `randint(0, 15)` | A random whole number from 0 to 15. Both ends can come. |
 | `noise(x/4, y/4, f/8)` | Smooth noise from 0 to 1. It takes one, two or three values. |
+| `circle center r=1 + noise(f/3) * 6` | `noise`, `rand` and `randint` are values. Each place that takes a number takes them: a point, a size, a radius, a shift, a repeat count, a seed. |
 
 Rules:
 

@@ -25,7 +25,7 @@ def _node(harness, count):
 
 
 def test_the_script_and_the_centre_action_under_node():
-    _node(HARNESS, 46)
+    _node(HARNESS, 47)
 
 
 def test_the_script_panel_on_a_fake_page():

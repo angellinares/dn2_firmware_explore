@@ -1,6 +1,6 @@
 # Design: layers in the glyph editor and the glyph animator
 
-Status: the owner agreed with the proposal on 2026-12-02. The model and its tests are written (`site/js/glyph-tools/glyph_layers.js`). The panel and the two pages are not.
+Status: the owner agreed with the proposal on 2026-12-02. The branch has the model (`site/js/glyph-tools/glyph_layers.js`), the Layers panel (`glyph_layers_panel.js`), the two pages and their tests. The section "Details decided in the build" lists the choices that this text did not make.
 
 ## The problem
 
@@ -79,6 +79,43 @@ The Script panel draws on the active layer. A later step can add two commands, `
 - Node tests of the animator's tracks: a held layer on every frame, frame actions on moving layers, Morph for each layer.
 - A browser check of both pages: draw on two layers, change a mode, merge, Undo, reload the page, save and open a project file.
 - The saved `glyphs.js` and `glyph-anims.js` of a layered picture equal the files of the same picture drawn on one layer.
+
+## Details decided in the build
+
+These choices fill gaps in the proposal. The owner can change each one.
+
+The panel and the tools:
+
+- The panel lists the top layer first. A row has a button that makes the layer active, a small picture, the name, the mode and a Shown switch. In the animator, a row also has a Held switch.
+- The keys `[` and `]` make the layer under or over the active layer active. A change of the active layer is not an Undo step.
+- Solo is an Undo step, as the proposal says for each action. It changes the canvas only. The previews, the rows box and the files keep all the visible layers.
+- Erase on a layer makes the pixels of that layer dark. It does not cut the layers under it. A Cut layer does that.
+- A merge down that is not exact is still one Undo step. The status line says that the picture can change, and why.
+- The note under the panel says when the active layer is hidden, because what the user draws then does not show.
+
+The glyph editor:
+
+- The rows box shows the fused picture. With more than one layer, typing in the box does not apply the rows. Apply rows puts them on the active layer.
+- Revert gives the saved glyph as one layer. Undo gives the layers back.
+- Copy into gives the glyph the layers of the free canvas.
+- The fill preview, the Script panel and an imported `.bin` frame act on the active layer.
+- A glyph opens with its top layer active.
+
+The animator:
+
+- A new animation is one moving layer. A new layer is moving and as long as the animation. A held layer that becomes moving gets its picture on each frame.
+- A moving layer that becomes held keeps the picture of the frame shown. When no moving layer is left, the animation has one frame. Add frame then says what to do.
+- "Replace all frames" from a script, or an imported `.bin` file, puts the frames on the active layer and makes it moving. The other moving layers get dark frames at their end, or lose their last frames, so that all layers keep one length. Held layers stay.
+- "Add after this frame", "Add as new frames" and "Insert after this frame" put the new frames on the active layer. The other moving layers get dark frames at the same place.
+- A fill on a range of frames on a held layer fills its one picture.
+
+The storage and the project file:
+
+- The keys are `glyph-tools.layers.editor.glyph.<id>`, `glyph-tools.layers.editor.canvas` and `glyph-tools.layers.anim.<name>`. A stack of one visible Add layer is not kept, because the file's picture is enough.
+- The free canvas of the last visit comes back with its size and its layers.
+- New and Delete in the animator remove the entry of that name.
+- When the storage fails, the layers stay for the page only. The status line says so once, after the note of the action. A large animation, for example 16 layers over 128 frames, does not fit in the browser's storage and stays for the page only.
+- "Save layers" downloads `<name>_layers.json`. "Open layers" in the editor puts each layer's first picture on the glyph when the size is the same. A file of another size opens as a free canvas of that size. In the animator, a file of the same size replaces the layers of the animation. A file of another size opens as a new animation.
 
 ## Decisions (the owner, 2026-12-02)
 

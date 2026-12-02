@@ -152,7 +152,9 @@
    *   frame(): the frame to edit (rows); set(rows): show rows now, not an undo step;
    *   begin(): store an undo step; end(): an edit is over (the page saves and redraws);
    *   undo(): the page's undo; onion(): the frame to show faintly, or null; max: cell size cap;
- *   selected(): the selection changed.
+   *   selected(): the selection changed;
+   *   view(rows): the picture to show for the edited rows (the fuse of the page's layers), optional;
+   *   shortcuts: more [key, what] rows for the shortcut help, optional.
    */
   function surface(o) {
     const G = root.GlyphAnim, I = root.GlyphIcons, doc = o.canvas.ownerDocument, win = doc.defaultView;
@@ -274,18 +276,20 @@
       const c = canvas.getContext("2d");
       c.fillStyle = css("--cell-off"); c.fillRect(0, 0, canvas.width, canvas.height);
       const prev = o.onion ? o.onion() : null, ink = css("--ink"), accent = css("--accent"), off = css("--cell-off");
+      // the page can show more than the frame it edits (the fuse of its layers)
+      const view = o.view ?? ((rows) => rows), shown = view(f);
       // a stamp tool shows what a click gives: the cells it lights in the accent colour, the
       // cells it darkens in a faint accent
-      const preview = hover && !gesture && STAMPS.includes(state.tool) ? stamped(f, hover, state.erase) : null;
+      const preview = hover && !gesture && STAMPS.includes(state.tool) ? view(stamped(f, hover, state.erase)) : null;
       for (let y = 0; y < h; y++) {
         for (let x = 0; x < w; x++) {
-          if (preview && preview[y][x] !== f[y][x]) {
+          if (preview && preview[y][x] !== shown[y][x]) {
             const lights = preview[y][x] === "#";
             c.globalAlpha = 1; c.fillStyle = lights ? accent : off; c.fillRect(x * s, y * s, s, s);
             if (!lights) { c.globalAlpha = 0.35; c.fillStyle = accent; c.fillRect(x * s, y * s, s, s); }
             continue;
           }
-          if (f[y][x] === "#") c.globalAlpha = 1;
+          if (shown[y][x] === "#") c.globalAlpha = 1;
           else if (prev && prev[y] && prev[y][x] === "#") c.globalAlpha = 0.22;
           else continue;
           c.fillStyle = ink; c.fillRect(x * s, y * s, s, s);
@@ -476,7 +480,7 @@
     const help = doc.createElement("div");
     help.className = "help-pop"; help.hidden = true; help.setAttribute("role", "dialog"); help.setAttribute("aria-label", "Shortcuts");
     const dl = doc.createElement("dl");
-    for (const [k, v] of SHORTCUTS) { const dt = doc.createElement("dt"), dd = doc.createElement("dd"); dt.textContent = k; dd.textContent = v; dl.append(dt, dd); }
+    for (const [k, v] of [...SHORTCUTS, ...(o.shortcuts ?? [])]) { const dt = doc.createElement("dt"), dd = doc.createElement("dd"); dt.textContent = k; dd.textContent = v; dl.append(dt, dd); }
     const close = doc.createElement("button");
     close.type = "button"; close.textContent = "Close"; close.onclick = () => toggleHelp(false);
     const ht = doc.createElement("strong"); ht.textContent = "Shortcuts";

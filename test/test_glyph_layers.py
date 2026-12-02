@@ -19,7 +19,7 @@ def test_layers_under_node():
         pytest.skip("node is not on PATH; the layers check cannot run")
     done = subprocess.run([node, str(HARNESS)], capture_output=True, text=True, cwd=ROOT)
     assert done.returncode == 0, done.stdout + done.stderr
-    assert done.stdout.count("OK  ") == 55
+    assert done.stdout.count("OK  ") == 63
 
 
 def test_the_model_has_no_page_code():

@@ -198,6 +198,56 @@
     return fr;
   });
 
+  /** Frame FROM's pictures copied onto frame TO (the animator's "Copy previous"). */
+  const copyFrame = (stack, from, to) => eachMoving(stack, (fr) => {
+    if (from < fr.length && to < fr.length) fr[to] = fr[from];
+    return fr;
+  });
+
+  /** Each moving layer as long as the animation: a short layer gets its last picture again, so the fuse stays the same. */
+  const evenOut = (stack) => {
+    const n = frameCount(stack);
+    return eachMoving(stack, (fr) => { while (fr.length < n) fr.push(fr[fr.length - 1]); return fr; });
+  };
+
+  /** A moving layer AT as long as the animation: a held one gets its picture on each frame. */
+  const moving = (stack, at) => (stack[at].held ? setHeld(stack, at, false) : evenOut(stack));
+
+  /**
+   * -> stack: layer AT holds PICTURES, one for each frame, and is moving. The other moving layers
+   * get the same length: dark frames at their end, or their last frames dropped. Held layers stay.
+   */
+  function setFrames(stack, at, pictures, w, h) {
+    const n = pictures.length;
+    return stack.map((l, i) => {
+      if (i === at) return { ...l, held: false, frames: pictures.slice() };
+      if (l.held) return l;
+      const fr = l.frames.slice(0, n);
+      while (fr.length < n) fr.push(blank(w, h));
+      return { ...l, frames: fr };
+    });
+  }
+
+  /**
+   * -> stack: PICTURES as new frames after frame AFTER, on layer AT (made moving when it is held).
+   * Each other moving layer gets a dark frame at each new place, so the layers keep one length.
+   */
+  function insertFrames(stack, at, after, pictures, w, h) {
+    const even = moving(stack, at);
+    return even.map((l, i) => {
+      if (l.held) return l;
+      const fr = l.frames.slice(), add = i === at ? pictures : pictures.map(() => blank(w, h));
+      fr.splice(Math.min(after + 1, fr.length), 0, ...add);
+      return { ...l, frames: fr };
+    });
+  }
+
+  /** -> stack: every layer held, with its picture on frame F (the glyph editor's still pictures). */
+  const toStill = (stack, f = 0) => stack.map((l) => ({ ...l, held: true, frames: [pictureAt(l, f)] }));
+
+  /** A stack that a file with no layers opens as too: one visible Add layer. It needs no storage. */
+  const isPlain = (stack) => stack.length === 1 && stack[0].mode === "add" && stack[0].visible;
+
   /** Every picture of the stack at another size: the top left corner stays, the rest is cut or dark. */
   function resize(stack, w, h) {
     const fit = (rows) => Array.from({ length: h }, (_, y) => ((rows[y] ?? "").slice(0, w)).padEnd(w, "."));
@@ -237,7 +287,8 @@
   const api = {
     MODES, MAX_LAYERS, PROJECT_KIND, PROJECT_VERSION, isMode, blank, sizeOf, blend, layer, fromFrames, frameCount, pictureAt,
     fuse, fuseAll, add, duplicate, remove, move, change, paint, mergeDown, mergeIsExact, flatten, setHeld,
-    insertFrame, deleteFrame, moveFrame, resize, toProject, fromProject, matches,
+    insertFrame, deleteFrame, moveFrame, copyFrame, mapMoving: eachMoving, evenOut, setFrames, insertFrames, toStill, isPlain,
+    resize, toProject, fromProject, matches,
   };
   if (typeof module === "object" && module.exports) module.exports = api;
   else root.GlyphLayers = api;

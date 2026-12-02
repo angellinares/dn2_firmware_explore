@@ -107,6 +107,29 @@ const mergedAnim = L.mergeDown(scene, 1);
 ok("merge down of a moving layer on a held one gives a moving layer with every frame",
    !mergedAnim.stack[0].held && same(mergedAnim.stack[0].frames, L.fuseAll(scene, W, H)));
 ok("fuse all of an animation keeps every frame", same(L.flatten(scene, W, H).stack[0].frames, L.fuseAll(scene, W, H)) && !L.flatten(scene, W, H).stack[0].held);
+ok("copy previous puts frame 1's pictures on frame 2 of each moving layer, and the held layer stays",
+   same(L.copyFrame(scene, 0, 1)[1].frames, [f3[0], f3[0], f3[2]]) && L.copyFrame(scene, 0, 1)[0] === ground);
+const short = [ground, dot, L.layer("short", [pic("#...", "...."), pic("....", "....")], { held: false })];
+ok("even out gives a short moving layer its last picture again, and the fuse stays",
+   L.evenOut(short)[2].frames.length === 3 && same(L.fuseAll(L.evenOut(short), W, H), L.fuseAll(short, W, H)));
+const two4 = [ground, dot, L.layer("blink", [pic("....", "#..."), pic("....", ".#.."), pic("....", "..#.")], { held: false, mode: "invert" })];
+const morphed = L.mapMoving(two4, (fr) => [fr[0], fr[0], ...fr.slice(1)]);
+ok("map moving runs once for each moving layer by itself, and keeps the held layer",
+   morphed[0] === ground && same(morphed[1].frames, [f3[0], f3[0], f3[1], f3[2]]) && morphed[2].frames.length === 4);
+const script5 = Array.from({ length: 5 }, (_, i) => pic("....", "#...".slice(0, 4 - (i % 4)).padStart(4, ".")));
+const replaced = L.setFrames(two4, 1, script5, W, H);
+ok("replace all frames: the layer gets the new frames, the other moving layer gets dark frames at its end, the held layer stays",
+   same(replaced[1].frames, script5) && replaced[2].frames.length === 5 && same(replaced[2].frames[4], pic("....", "....")) && replaced[0] === ground
+   && same(L.setFrames(two4, 2, script5.slice(0, 2), W, H)[1].frames, f3.slice(0, 2)) && !L.setFrames(two4, 0, script5, W, H)[0].held);
+const inserted = L.insertFrames(two4, 2, 0, [pic("####", "####")], W, H);
+ok("add frames after a frame: the active layer gets them, the other moving layer gets a dark frame there",
+   inserted[2].frames.length === 4 && same(inserted[2].frames[1], pic("####", "####")) && same(inserted[1].frames[1], pic("....", "....")) && inserted[0] === ground);
+const intoHeld = L.insertFrames(two4, 0, 2, [pic("#...", "#...")], W, H);
+ok("add frames to a held layer makes it moving first, with its picture on every old frame",
+   !intoHeld[0].held && intoHeld[0].frames.length === 4 && same(intoHeld[0].frames[3], pic("#...", "#...")) && same(intoHeld[0].frames[0], pic("....", "####")));
+ok("the still form of a stack holds frame F of each layer, every layer held",
+   L.toStill(two4, 2).every((l) => l.held && l.frames.length === 1) && same(L.fuse(L.toStill(two4, 2), W, H), L.fuse(two4, W, H, 2)));
+ok("a plain stack is one visible Add layer", L.isPlain([base]) && !L.isPlain([hole]) && !L.isPlain([{ ...base, visible: false }]) && !L.isPlain(two));
 
 // 6. Size, the project file and the match with a file's picture.
 const grown = L.resize([base], 6, 3);

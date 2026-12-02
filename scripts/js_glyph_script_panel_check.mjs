@@ -133,13 +133,15 @@ const type = (pg, p, value) => { p.text.value = value; p.text.dispatchEvent({ ty
   ok("with no drawing the panel asks for one, and nothing is red", p.msg.textContent === "Make or open a drawing first." && !p.msg.classList.contains("error"));
 }
 
-// 6. The Example button puts the example in the box and runs it.
+// 6. The examples: each one runs, and the picker goes back to its label.
 {
   const pg = page();
   const panel = P.panel(pg.box, { size: () => [16, 16], actions: [] });
   const p = parts(pg.box);
-  type(pg, p, "pixel 1,1"); pg.tick();
-  p.button("Example").onclick();
-  ok("the Example button puts the example in the box, runs it at once and keeps it",
-     p.text.value === S.EXAMPLE && panel.result.frames.length === 12 && pg.store.get("glyph-tools.script") === S.EXAMPLE && pg.pending() === 0);
+  const good = S.EXAMPLES.every(([name, text], i) => {
+    p.examples.value = String(i); p.examples.onchange();
+    return p.text.value === text && p.examples.value === "" && panel.result.frames?.length > 0 && pg.store.get("glyph-tools.script") === text;
+  });
+  ok(`each of the ${S.EXAMPLES.length} examples goes in the box, runs at once and is kept; the picker goes back to its label`,
+     good && S.EXAMPLES.length >= 3 && p.examples.kids.length === S.EXAMPLES.length + 1);
 }

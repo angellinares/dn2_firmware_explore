@@ -39,7 +39,10 @@
     pick.setAttribute("aria-label", "Frame in the preview");
     const caption = el("span", { className: "muted script-frame" });
     const play = el("button", { type: "button", textContent: "Pause" });
-    const example = el("button", { type: "button", textContent: "Example", title: "Put the example script in the box" });
+    const example = el("select", { className: "script-examples", title: "Put an example script in the box" },
+      el("option", { value: "", textContent: "Examples" }),
+      ...S.EXAMPLES.map(([name], i) => el("option", { value: String(i), textContent: name })));
+    example.setAttribute("aria-label", "Example scripts");
     const buttons = (o.actions ?? []).map((a) => {
       const b = el("button", { type: "button", textContent: a.label });
       if (a.title) b.title = a.title;
@@ -140,17 +143,20 @@
     };
     pick.oninput = () => { playing = false; shown = +pick.value - 1; draw(); animate(); };
     play.onclick = () => { playing = !playing; animate(); };
-    example.onclick = () => {
+    example.onchange = () => {
+      const picked = S.EXAMPLES[+example.value];
+      example.value = "";
+      if (!picked) return;
       // an edit through the browser keeps its undo, so Ctrl+Z brings the user's own script back
       text.focus(); text.select();
       let typed = false;
-      try { typed = doc.execCommand?.("insertText", false, S.EXAMPLE) && text.value === S.EXAMPLE; } catch { /* no edit command */ }
-      if (!typed) { text.value = S.EXAMPLE; text.dispatchEvent(new win.Event("input")); }
+      try { typed = doc.execCommand?.("insertText", false, picked[1]) && text.value === picked[1]; } catch { /* no edit command */ }
+      if (!typed) { text.value = picked[1]; text.dispatchEvent(new win.Event("input")); }
       run();
     };
 
     run();
-    return { refresh, run, flush, get result() { return result; }, get shown() { return shown; }, text };
+    return { refresh, run, flush, get result() { return result; }, get shown() { return shown; }, text, examples: example };
   }
 
   const api = { panel };

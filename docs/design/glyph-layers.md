@@ -34,7 +34,8 @@ A layer has a name, a mode, and a visible switch. The Layers panel lists the sta
 - add a layer above the active one
 - duplicate
 - delete
-- move up and move down
+- one place up
+- one place down
 - merge down: the layer and the one under it become one layer, by the layer's mode
 - fuse all: one layer that holds the picture as shown
 - solo: show the active layer alone while the switch is on

@@ -307,10 +307,11 @@ const layerStore = GlyphLayersPanel.store(window, () =>
 const keyOf = (n) => `anim.${n}`;
 /** The picture of the active layer on frame F: the rows the tools draw on. */
 const layerAt = (f = cur) => L.pictureAt(lay.stack[lay.active], f);
-/** The animation's frames from the layers, and the layers into the browser's storage. */
-function fuseNow() {
+/** The animation's frames from the layers (frame ONLY, when only that frame can have changed), and the layers into the browser's storage. */
+function fuseNow(only = -1) {
   const a = anim();
-  a.frames = L.fuseAll(lay.stack, a.width, a.height);
+  if (only >= 0 && a.frames.length === L.frameCount(lay.stack)) a.frames[only] = L.fuse(lay.stack, a.width, a.height, only);
+  else a.frames = L.fuseAll(lay.stack, a.width, a.height);
   layerStore.put(keyOf(name), lay.stack, a.width, a.height);
 }
 const paintAt = (f, rows) => { lay = { ...lay, stack: L.paint(lay.stack, lay.active, f, rows) }; };
@@ -408,7 +409,8 @@ const ed = GlyphTools.surface({
   set: (rows) => { paintAt(cur, rows); const a = anim(); a.frames[cur] = L.fuse(lay.stack, a.width, a.height, cur); drawPaint(); },
   begin: () => remember(),
   unbegin: () => undo.pop(),
-  end: () => { fuseNow(); changed(); },
+  // a tool changes this frame only, unless it drew on a held layer, which every frame shows
+  end: () => { fuseNow(lay.stack[lay.active].held ? -1 : cur); changed(); },
   undo: () => undoOnce(),
   onion: () => ($("onion").checked && cur > 0 ? frames()[cur - 1] : null),
   selected: () => name && fills.refresh(),

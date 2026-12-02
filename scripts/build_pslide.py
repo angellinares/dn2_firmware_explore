@@ -15,7 +15,7 @@ the targets that the sound and the locks write (SRC, `0x80003af0`), the smoother
 (STATE, `0x8000de60`), and the smoother's output, which the frame to the DSP is built from. The
 audio-frame interrupt calls the smoother (`0x400db12a`) at `0x4002717e`, before the modulation
 apply, so an LFO modulates a slid value. A slide writes a value as its target and its smoother
-state, so the smoother adds no lag to it. It runs on the hook bus's `ev_frame` at that call.
+state, so the smoother adds no lag to it. It runs on the hook bus's `ev_targets` at that call.
 
 Stock's note path (voice d2, the event at -36(%fp)): a sound other than the voice's is loaded
 whole (`0x4002549c`) and the voice's lock bits cleared (`0x400db052`); otherwise each slot whose
@@ -65,7 +65,7 @@ run in the audio frame, see no slide change state between them.
 
 ## The load
 
-The note path runs in the audio interrupt before the smoother call that `ev_frame` sits at (about
+The note path runs in the audio interrupt before the smoother call that `ev_targets` sits at (about
 13,300 and 17,000 instructions into the interrupt). A note or a lock trig sets the frame in which
 no slide moves, so the frame routine returns at once in the frames where stock does its own note
 work. In the other frames the rate follows the running slides' writes (entries x voices): every
@@ -516,7 +516,7 @@ def compose(stock: bytes, log=print, os: str = "1.11") -> dict:
 def chunks(built: dict) -> list[tuple[bytes, bytes]]:
     """The platform chunks: the code with its state, and the frame handler's subscription."""
     code = platform.area.CodeChunk(CODE_VA, built["blob"], built["bss"]).pack()
-    return [(platform.area.CODE, code), bus.subscribe(b"FRAM", built["frame"])]
+    return [(platform.area.CODE, code), bus.subscribe(b"TGTS", built["frame"])]
 
 
 def main() -> int:

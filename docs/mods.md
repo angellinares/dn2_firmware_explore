@@ -956,7 +956,7 @@ NOTE EDIT's UNDO of a clear gives the trig back without SLD, as stock gives it b
 
 Trig copy and paste carry SLD through two hooks, because stock's clipboard keeps ten flag bits and not these three. FREEZE TRACK carries all three. Page paste, track paste and [FUNC] + [LEFT]/[RIGHT] keep the word. Stock plays a pattern with SLD's bits as it plays the same pattern without them (the case `stock-plays`). Stock's pattern save and reload keep the bits (`stock-reload`).
 
-**The load.** A slide moves its values in the audio-frame interrupt, at stock's call of the value smoother (`0x400db12a`), through the hook bus's `ev_frame`. A slide writes each value as its voice's target and its smoother state. So the smoother adds no lag, and an LFO modulates the slid value. In a frame where a note or a lock trig plays, no slide moves.
+**The load.** A slide moves its values in the audio-frame interrupt, at stock's call of the value smoother (`0x400db12a`), through the hook bus's `ev_targets`. A slide writes each value as its voice's target and its smoother state. So the smoother adds no lag, and an LFO modulates the slid value. In a frame where a note or a lock trig plays, no slide moves.
 
 In other frames, the rate follows the running slides' value writes (values times voices). Slides move every frame up to 512 writes, every second frame up to 1,024, and every fourth frame above. A slide's voices take turns by phase, so a 16-voice slide spreads its writes over the frames. A slide catches up by the sequencer's clock, so it still ends on time.
 
@@ -979,7 +979,7 @@ A waiting slide keeps stock's lock list of its trig, so that the list's address 
 - `0x40053e1a` and `0x400555c2`, trig copy and trig paste: SLD in the clipboard.
 - `0x400550da` and `0x4005520a`, FREEZE TRACK's read and set of `0x0020`: `0x0040` with it.
 - `0x4004fd36`, the clear mask: `0x7fff` -> `0x7f97`.
-- 5,632 B of code at `0x46c00000`, then 92,144 B of state that the platform's loader clears. The frame routine is a handler of `ev_frame`.
+- 5,632 B of code at `0x46c00000`, then 92,144 B of state that the platform's loader clears. The frame routine is a handler of `ev_targets`.
 
 `scripts/build_pslide.py` has the reading of the firmware, and the routines are `scripts/pslide_engine.py`, `pslide_prepare.py`, `pslide_notes.py` and `pslide_ui.py`. 51 guards check the stock code that the routines rely on, and the first bytes of each stock routine they call. `scripts/gen_pslide_code.py` writes `pslide_code.json` and `site/js/mods/pslide-code.js`, and refuses to write unless the JSON, replayed on stock, is the build byte for byte. `test/test_pslide_mod.py` checks the shipped bytes, the hooks and the refusal of an image that is not stock.
 

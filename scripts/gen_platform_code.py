@@ -23,7 +23,7 @@ beside the 1.11 files: the loader built for 1.12 (`dn2_112.h`, its cave and area
 `dnfw.osport.versions`), the bus's sites and the machine bounds translated with
 `dnfw.osport.addr`, and the parameter bounds found in the 1.12 image. Each translated site's
 stock bytes are read in the 1.12 image and must be 1.11's, with a displaced call's target
-translated too (`ev_frame`'s smoother); a mismatch stops the run.
+translated too (`ev_targets`'s smoother); a mismatch stops the run.
 """
 
 from __future__ import annotations
@@ -47,7 +47,7 @@ from dnfw.patch import area, assemble, loader, paramtable  # noqa: E402
 DATA_LIMIT = 0x46740000                    # lfowaves' NOIS state starts here
 # Each event's table, by its label in the dispatchers' source (bus.SOURCE_TEMPLATE)
 TABLES = {b"PSLT": "param_slot_table", b"PCCI": "param_cc_table", b"PNRI": "param_nrpn_table",
-          b"FRAM": "frame_table"}
+          b"TGTS": "targets_table"}
 STOCKS = {"1.11": "00_Firmware/Digitone_II_OS1.11_dist.zip", "1.12": "00_Firmware/Digitone_II_OS1.12.syx"}
 NL = chr(10)
 
@@ -93,7 +93,7 @@ def bus_code(os: str, sites: dict[bytes, dict] | None = None) -> dict:
     blob = assemble.assemble(text + NL + "    .align 2" + NL + NL.join(f"    .long {n}" for n in names) + NL,
                              base=bus.BUS_VA)
     found = dict(zip(names, struct.unpack(f">{len(names)}I", blob[-4 * len(names):])))
-    code = blob[:found["frame_end"] - bus.BUS_VA]
+    code = blob[:found["targets_end"] - bus.BUS_VA]
     for event, e in bus.EVENTS.items():
         table, entry = found[TABLES[event]] - bus.BUS_VA, found[e["entry"]] - bus.BUS_VA
         if (table != e["table"] or any(code[table:table + 4 * bus.TABLE_SLOTS])

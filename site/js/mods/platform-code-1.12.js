@@ -19,9 +19,9 @@ export const CODE = {
    "ev_param_slot": 1189085280,
    "ev_param_cc": 1189085334,
    "ev_param_nrpn": 1189085364,
-   "ev_frame": 1189085464,
+   "ev_targets": 1189085464,
    "base_end": 1189085430,
-   "frame_end": 1189085502
+   "targets_end": 1189085502
   },
   "sites": {
    "PSLT": {
@@ -36,7 +36,7 @@ export const CODE = {
     "site": 1074645594,
     "stock": "4feffff448d7001c"
    },
-   "FRAM": {
+   "TGTS": {
     "site": 1073901950,
     "stock": "4eb9400db28e4282"
    }

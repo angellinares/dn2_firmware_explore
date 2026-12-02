@@ -1,7 +1,7 @@
 """The parameter-slide mod: it applies to stock 1.11 (1.12 is test_pslide_112.py's), refuses a
 changed image, writes only its twelve hooks and the clear mask's operand in the image, and runs
 from one platform CODE chunk at 0x46c00000 with its state after it, its frame routine a handler
-of the hook bus's ev_frame.
+of the hook bus's ev_targets.
 
 `scripts/gen_pslide_code.py` composes the SPEC from `scripts/build_pslide.compose` and refuses
 to write it unless replaying it on stock gives the compose output byte for byte. What is asserted
@@ -96,10 +96,10 @@ def test_the_code_is_one_chunk_with_its_state_and_its_frame_handler(applied):
     assert code.load == 0x46C00000
     assert code.image == BLOB
     assert code.bss == pslide.SPEC["code"]["bss"]
-    assert bus.handlers(chunks) == {b"FRAM": [LABELS["slide_frame"]]}
-    frame = bus.EVENTS[b"FRAM"]
-    assert at(applied, frame["site"], 8) == (call("4ef9", platform.SPEC["bus"]["symbols"]["ev_frame"])
-                                            + bytes.fromhex("4e71"))
+    assert bus.handlers(chunks) == {b"TGTS": [LABELS["slide_frame"]]}
+    targets = bus.EVENTS[b"TGTS"]
+    assert at(applied, targets["site"], 8) == (call("4ef9", platform.SPEC["bus"]["symbols"]["ev_targets"])
+                                               + bytes.fromhex("4e71"))
 
 
 @pytest.mark.parametrize("site, displaced, label, back", JMP_HOOKS)

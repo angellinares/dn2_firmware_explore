@@ -6,7 +6,7 @@ build script defines, so the same text assembles for OS 1.11 and 1.12.
 
 The routines, by where they run:
 
-- `slide_frame` (the hook bus's `ev_frame`, every audio frame): each running slide writes its
+- `slide_frame` (the hook bus's `ev_targets`, every audio frame): each running slide writes its
   voices that are due, by the sequencer's clock. In a frame where a note or a lock trig plays,
   nothing moves.
 - `h_prep` (step evaluation, a step ahead of the note) is `scripts/pslide_prepare.py`'s: a trig
@@ -75,7 +75,7 @@ ENGINE = """
     .equ QUEUED, 4                  | its first note's frame has passed it to the drain
     .equ QUEUE_N, {QUEUE_N}
 
-| ==== the hook bus's ev_frame: every audio frame, before the smoother
+| ==== the hook bus's ev_targets: every audio frame, before the smoother
 slide_frame:
     addq.l  #1,g_frame
     tst.l   g_head

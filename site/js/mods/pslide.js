@@ -4,7 +4,7 @@
  * The browser half of `src/dnfw/mods/pslide.py`, which carries the evidence. Same steps, same
  * order: check every guard and every edit's stock bytes, write the twelve hooks and the clear
  * mask's operand, then add the routines to the platform's area as a CODE chunk at 0x46c00000,
- * with the slides' state after it, and subscribe the frame routine to the hook bus's ev_frame.
+ * with the slides' state after it, and subscribe the frame routine to the hook bus's ev_targets.
  * `test/test_js_build_matches_cli.py` fails if the bytes differ from the Python's.
  */
 
@@ -24,7 +24,7 @@ export class ModError extends Error {}
 const hex = (s) => Uint8Array.from(s.match(/../g) ?? [], (b) => parseInt(b, 16));
 const toHex = (a) => Array.from(a, (b) => b.toString(16).padStart(2, "0")).join("");
 
-/** The platform's area with this mod alone (pslide.py's `area`): the bus's code ends with ev_frame's. */
+/** The platform's area with this mod alone (pslide.py's `area`): the bus's code ends with ev_targets's. */
 function area() {
   return 12 + 3 * 12 + 16 + pad4(BLOB.length / 2) + 12 + 16 + pad4(platform.busCodeLength());
 }
@@ -63,13 +63,13 @@ export function apply(firmware) {
   for (const e of CODE.edits) edited.set(hex(e.new), e.va - BASE);
   const blob = hex(BLOB);
   const content = platform.join(edited, [...others, [platform.CODE, platform.codeChunk(CODE_VA, blob, CODE.code.bss)],
-                                         platform.subscribe("FRAM", CODE.labels.slide_frame)]);
+                                         platform.subscribe("TGTS", CODE.labels.slide_frame)]);
   return {
     content,
     notes: ["TRIG PAGE 2: SLD under RTRG. Hold trigs in GRID RECORDING and turn knob E",
             "a trig with a length glides to its locks over it, a NEXT trig glides to the next trig's",
             `${CODE.edits.length} edits in section 3, a ${blob.length.toLocaleString("en-US")} B CODE chunk at `
               + `0x${CODE_VA.toString(16).padStart(8, "0")} with ${CODE.code.bss.toLocaleString("en-US")} B of `
-              + "state, and an ev_frame handler"],
+              + "state, and an ev_targets handler"],
   };
 }

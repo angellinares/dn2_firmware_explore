@@ -65,16 +65,16 @@ def test_the_midi_events_hook_their_lookup_and_fill_their_own_table(stock, event
     assert platform.split(out)[0] == platform.join(stock, [])[:platform.STOCK_LENGTH]
 
 
-def test_the_frame_event_hooks_the_smoother_call_and_extends_the_chunk(stock):
+def test_the_targets_event_hooks_the_smoother_call_and_extends_the_chunk(stock):
     """A build that subscribes only to the first three events keeps the chunk it had before
-    ev_frame existed: the code up to base_end."""
-    e, spec = bus.EVENTS[b"FRAM"], platform.SPEC["bus"]
+    ev_targets existed: the code up to base_end."""
+    e, spec = bus.EVENTS[b"TGTS"], platform.SPEC["bus"]
     base_end = spec["symbols"]["base_end"] - bus.BUS_VA
-    out = platform.join(stock, [bus.subscribe(b"FRAM", 0x46A00000), bus.subscribe(b"PSLT", 0x46B00000)])
-    entry = spec["symbols"]["ev_frame"]
+    out = platform.join(stock, [bus.subscribe(b"TGTS", 0x46A00000), bus.subscribe(b"PSLT", 0x46B00000)])
+    entry = spec["symbols"]["ev_targets"]
     assert _at(out, e["site"], 8) == bytes.fromhex("4ef9") + struct.pack(">I", entry) + bytes.fromhex("4e71")
     image = _bus_chunk(out)
-    assert len(image) >= spec["symbols"]["frame_end"] - bus.BUS_VA
+    assert len(image) >= spec["symbols"]["targets_end"] - bus.BUS_VA
     assert struct.unpack_from(">I", image, e["table"])[0] == 0x46A00000
     assert platform.split(out)[0] == platform.join(stock, [])[:platform.STOCK_LENGTH]
     only = platform.join(stock, [bus.subscribe(b"PSLT", 0x46B00000)])

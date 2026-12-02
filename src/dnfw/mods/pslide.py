@@ -23,7 +23,7 @@ browser applies exactly these bytes:
    clears a trig's own settings (`0x4004fd36`: `0x7fff` -> `0x7f97`) are written;
 3. the routines are added to the platform's area as a `CODE` chunk at `0x46c00000`, with the
    slides' state after them, which the platform's start-up loader clears. The frame routine
-   subscribes to the hook bus's `ev_frame`.
+   subscribes to the hook bus's `ev_targets`.
 
 SLD is three bits of the step's flag word, `0x0008`, `0x0020` and `0x0040`: bit 0 of the value
 in `0x0008`, bit 1 in `0x0020`, bit 2 in `0x0040`.
@@ -66,9 +66,9 @@ def _padded(n: int) -> int:
 def area(os: str = "1.11") -> int:
     """The platform's area with this mod alone: the area's header, a directory entry for each of
     three chunks, this mod's CODE chunk, its subscription, and the bus's dispatchers up to the end
-    of ev_frame's (`dnfw.mods.bus.attach`)"""
+    of ev_targets's (`dnfw.mods.bus.attach`)"""
     spec = specs.pick(SPECS, os, ID)
-    dispatchers = platform.SPECS[os]["bus"]["symbols"]["frame_end"] - bus.BUS_VA
+    dispatchers = platform.SPECS[os]["bus"]["symbols"]["targets_end"] - bus.BUS_VA
     return (12 + 3 * 12 + 16 + _padded(len(spec["code"]["blob"]) // 2) + 12
             + 16 + _padded(dispatchers))
 
@@ -95,13 +95,13 @@ def apply(firmware) -> Result:
     blob = bytes.fromhex(code["blob"])
     chunk = platform.area.CodeChunk(code["va"], blob, code["bss"]).pack()
     content = platform.join(bytes(content), others + [(platform.area.CODE, chunk),
-                                                      bus.subscribe(b"FRAM", spec["labels"]["slide_frame"])])
+                                                      bus.subscribe(b"TGTS", spec["labels"]["slide_frame"])])
     return Result(payloads={SECTION: bytes(content)}, extents=extents(os=os),
                   notes=["TRIG PAGE 2: SLD under RTRG. Hold trigs in GRID RECORDING and turn knob E",
                          "a trig with a length glides to its locks over it, a NEXT trig glides to the "
                          "next trig's",
                          f"{len(spec['edits'])} edits in section 3, a {len(blob):,} B CODE chunk at "
-                         f"0x{code['va']:08x} with {code['bss']:,} B of state, and an ev_frame handler"])
+                         f"0x{code['va']:08x} with {code['bss']:,} B of state, and an ev_targets handler"])
 
 
 def ram(os: str = "1.11") -> list[Extent]:

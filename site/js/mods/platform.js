@@ -264,8 +264,8 @@ const EVENTS = {
           entry: "ev_param_cc", end: "base_end", what: "the incoming CC's parameter lookup -> the bus's ev_param_cc" },
   PNRI: { name: "ev_param_nrpn", site: 0x400dc8f6, stock: "4feffff448d7001c", table: 64,
           entry: "ev_param_nrpn", end: "base_end", what: "the incoming NRPN's parameter lookup -> the bus's ev_param_nrpn" },
-  FRAM: { name: "ev_frame", site: 0x4002717e, stock: "4eb9400db12a4282", table: 248,
-          entry: "ev_frame", end: "frame_end", what: "the audio frame's smoother call -> the bus's ev_frame" },
+  TGTS: { name: "ev_targets", site: 0x4002717e, stock: "4eb9400db12a4282", table: 248,
+          entry: "ev_targets", end: "targets_end", what: "the audio frame's smoother call -> the bus's ev_targets" },
 };
 const MACHINE_BOUNDS = [[0x400dc15d, 1, 4], [0x400dc19d, 1, 4], [0x400dc333, 1, 4],
                         [0x400dc359, 1, 4], [0x400dc37f, 1, 4], [0x400dd287, 1, 6]];

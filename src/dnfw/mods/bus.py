@@ -18,7 +18,7 @@ arguments on the stack, d0-d1/a0-a1 free, the result in d0.
 | `ev_param_slot` | `0x400dc02a`, `param_set_slot_to_id(slot, type, filter)` | `int f(slot, type, filter)`; nonzero: taken, the parameter entry for the slot |
 | `ev_param_cc` | `0x400dc814`, the incoming CC's parameter `(track, type, filter, cc)` | `int f(track, type, filter, cc)`; nonzero: taken, the parameter record's id |
 | `ev_param_nrpn` | `0x400dc8f6`, the incoming NRPN's parameter `(track, type, filter, nrpn)` | `int f(track, type, filter, nrpn)`; the same, for the 14-bit number `msb * 128 + lsb` |
-| `ev_frame` | `0x4002717e`, the audio-frame interrupt's call of the value smoother `0x400db12a(targets)` | `void f(targets)`; every handler runs, before the smoother |
+| `ev_targets` | `0x4002717e`, the audio-frame interrupt's call of the value smoother `0x400db12a(targets)` | `void f(targets)`; every handler runs, before the smoother |
 
 When no handler takes it, the dispatcher runs the stock instructions it displaced
 and goes on in the stock routine. fxmod answers the FX slots 101..124 there, and
@@ -27,7 +27,7 @@ machine's knob CCs and NRPNs per machine type, types 0..4 only (`0x42c66a84` and
 `0x42c66a0c`, 24 bytes a type); Waverider answers its own pages' numbers on the two
 MIDI events.
 
-`ev_frame` runs in every audio frame (1,500 a second). `targets` is the array of
+`ev_targets` runs in every audio frame (1,500 a second). `targets` is the array of
 per-voice values that the sound and the locks write (`0x80003af0`): a header of 17
 words, then 17 blocks of 101, so slot `s` of block `b` is word `17 + 101 b + s`, and
 block 16 holds the FX and master values. A handler can write a target, and the
@@ -37,7 +37,7 @@ the smoother once and runs the instruction the jump displaced. The handlers run 
 audio-frame interrupt, so each one must finish quickly and must not wait.
 
 Each event's table and dispatcher have a fixed place in the dispatchers' chunk. An
-event added later (`ev_frame`) has its table and dispatcher after the earlier events'
+event added later (`ev_targets`) has its table and dispatcher after the earlier events'
 code, and the platform writes the chunk only up to the end of the last event that a
 mod subscribes to (`end`). So a build whose mods subscribe only to the earlier events
 has the same chunk as before the later event existed.
@@ -168,16 +168,16 @@ ev_param_nrpn:
 base_end:
 | The later events: each one's table, then its dispatcher (see "Each event's table" above).
     .balign 4
-frame_table:
+targets_table:
     .space  32
 | The audio-frame interrupt's smoother call, from 0x4002717e by jmp: each handler in turn,
 | void f(targets), with the targets the interrupt pushed for the smoother. Then the two
 | stock instructions the jmp displaced (the smoother's call and `clr.l %d2`), and on at
 | 0x40027186.
-    .globl  ev_frame
-ev_frame:
+    .globl  ev_targets
+ev_targets:
     move.l  %a2,%sp@-
-    lea     frame_table,%a2
+    lea     targets_table,%a2
 1:  move.l  %a2@+,%d0
     beq.s   9f
     move.l  %sp@(4),%sp@-           | targets
@@ -186,10 +186,10 @@ ev_frame:
     addq.l  #4,%sp
     bra.s   1b
 9:  movea.l %sp@+,%a2
-    jsr     {FRAM_CALL}
+    jsr     {TGTS_CALL}
     clr.l   %d2
-    jmp     {FRAM_RET}
-frame_end:
+    jmp     {TGTS_RET}
+targets_end:
 """
 
 RETURN = 8          # each hook is `jmp entry ; nop`, 8 bytes: the stock code resumes 8 bytes past its site
@@ -218,9 +218,9 @@ EVENTS = {
     b"PNRI": {"name": "ev_param_nrpn", "site": 0x400DC8F6, "stock": "4feffff448d7001c",
               "table": 64, "entry": "ev_param_nrpn", "end": "base_end",
               "what": "the incoming NRPN's parameter lookup -> the bus's ev_param_nrpn"},
-    b"FRAM": {"name": "ev_frame", "site": 0x4002717E, "stock": "4eb9400db12a4282",
-              "call": 0x400DB12A, "table": 248, "entry": "ev_frame", "end": "frame_end",
-              "what": "the audio frame's smoother call -> the bus's ev_frame"},
+    b"TGTS": {"name": "ev_targets", "site": 0x4002717E, "stock": "4eb9400db12a4282",
+              "call": 0x400DB12A, "table": 248, "entry": "ev_targets", "end": "targets_end",
+              "what": "the audio frame's smoother call -> the bus's ev_targets"},
 }
 
 # The counts: the stock value, and the bounds that spell it (va, width, stock value).

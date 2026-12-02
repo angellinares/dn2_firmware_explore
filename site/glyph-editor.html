@@ -17,10 +17,13 @@
   at 16 x 16 only; at any size the drawing goes out and back in as rows, a .bin file
   or hex (the unit's column words), or to the animator.
   tools/glyph_editor.html forwards here, for links to the old place.
-  The tool bar, the selection, the fills, the Text and Controls tools, the size picker and
-  the Script panel are shared with the animator (js/glyph-tools/glyph_tools.js,
+  The tool bar, the selection, the fills, the Text and Controls tools, the size picker,
+  the Script panel and the Layers panel are shared with the animator (js/glyph-tools/glyph_tools.js,
   glyph_fills_panel.js, glyph_anim_core.js, glyph_text.js, glyph_font3x5.js,
-  glyph_controls.js, glyph_script.js, glyph_script_panel.js).
+  glyph_controls.js, glyph_script.js, glyph_script_panel.js, glyph_layers.js,
+  glyph_layers_panel.js). Each picture is a stack of layers: the tools draw on the active
+  layer, and the canvas, the previews, the rows and every file hold the fused picture. The
+  layers stay in the browser's storage, by glyph name, and go out and in as a .json file.
 -->
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -120,10 +123,21 @@
       <div class="bar"><button id="rows-apply">Apply rows</button></div>
       <p class="hint">Type or paste the rows: <code>#</code> is lit and <code>.</code> is dark.
         Rows of the canvas's size apply as you type. Apply rows puts rows of another size at
-        the top left.</p>
+        the top left. With layers, the box shows the fused picture, and only Apply rows puts the
+        rows on the active layer.</p>
     </details>
   </div>
   <div class="side">
+    <details class="card" open>
+      <summary>Layers</summary>
+      <div id="layers"></div>
+      <p class="hint">The tools draw on the active layer. The canvas shows the visible layers fused
+        into one picture, from the bottom up. Add lights pixels, Cut makes them dark, Mask shows
+        the layers under it only where it is lit, and Invert flips them. Save and the other files
+        hold the fused picture. This browser keeps the layers of each glyph. Save layers puts them
+        in a .json file.</p>
+    </details>
+
     <details class="card" open>
       <summary>Script</summary>
       <div id="script"></div>
@@ -150,33 +164,34 @@
 <script src="js/glyph-tools/glyph_fills_panel.js"></script>
 <script src="js/glyph-tools/glyph_script.js"></script>
 <script src="js/glyph-tools/glyph_script_panel.js"></script>
+<script src="js/glyph-tools/glyph_layers.js"></script>
+<script src="js/glyph-tools/glyph_layers_panel.js"></script>
 <script>
-const G = GlyphAnim;
+const G = GlyphAnim, L = GlyphLayers;
 const N = G.GLYPH_SIZE;                      // a mod glyph in glyphs.js is N x N
-const GLYPH_RE = /(\n  (?:\/\/[^\n]*\n  )?([a-z0-9]+): \[\n)((?:    "[.#]{16}",\n){16})(  \],)/g;
 let handle = null, source = "", glyphs = {}, saved = {}, current = null, undo = [], badge = null;
 // The free canvas: rows of any size. When it is null, the page edits the mod glyph `current`.
 let canvas = G.blank(N, N);
+// The layers of the picture shown: {stack, active, solo}. `canvas` or glyphs[current] holds their fuse.
+let lay = { stack: L.fromFrames([canvas]), active: 0, solo: false };
 
 const $ = (id) => document.getElementById(id);
 const status = (t) => { $("status").textContent = t; };
 const css = (v) => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
 const rowsNow = () => canvas ?? glyphs[current];
+const layerRows = () => lay.stack[lay.active].frames[0];          // the rows the tools draw on
 const sizeOf = (rows) => [rows[0].length, rows.length];
 const isGlyphSize = (rows) => rows.length === N && rows[0].length === N;
 
 function parse(text) {
   const out = {};
-  for (const m of text.matchAll(GLYPH_RE)) out[m[2]] = m[3].match(/[.#]{16}/g);
+  for (const m of text.matchAll(G.GLYPH_EDIT_RE)) out[m[2]] = m[3].match(/[.#]{16}/g);
   const b = text.match(/export const BUG_BADGE = \[([^\]]*)\]/);
   badge = b ? b[1].match(/[.#]+/g) : null;
   return out;
 }
 
-function serialise() {
-  return source.replace(GLYPH_RE, (all, head, id, rows, tail) =>
-    head + glyphs[id].map((r) => `    "${r}",\n`).join("") + tail);
-}
+function serialise() { return G.writeStill(source, glyphs); }
 
 function svg(rows, scale) {
   const [w, h] = sizeOf(rows);
@@ -220,12 +235,16 @@ function drawEdit() {
   drawList();
   fills.refresh();
   script.refresh();
+  layers.refresh();
 }
 
-/** Edit the mod glyph `id`, at its own size. */
+/** Edit the mod glyph `id`, at its own size, with the layers this browser keeps for it. */
 function select(id) {
   ed.drop();
   canvas = null; current = id; undo = [];
+  const r = L.reopen(layerStore.get(keyNow()), [glyphs[id]], N, N, { still: true });
+  lay = { stack: r.stack, active: r.stack.length - 1, solo: false };
+  if (r.stale) status(`The layers kept for ${id} do not give its picture in the file any more, so the picture opens as one layer.`);
   drawEdit();
 }
 
@@ -235,35 +254,68 @@ function resizeTo(w, h) {
   const rows = rowsNow(), [ow, oh] = sizeOf(rows);
   if (w === ow && h === oh) return;
   ed.drop();
-  canvas = G.resize(rows, w, h); undo = [];
+  lay = { ...lay, stack: L.resize(lay.stack, w, h) };
+  canvas = L.fuse(lay.stack, w, h); undo = [];
+  keep();
   status(w < ow || h < oh ? `The canvas is ${w} x ${h}. Pixels outside it were cut.` : `The canvas is ${w} x ${h}.`);
   drawEdit();
 }
 
 function setRows(rows) { if (canvas) canvas = rows; else glyphs[current] = rows; }
 
+/* ---- the layers: each change shows the fuse, and the browser keeps the stack ---- */
+
+/** The browser's storage of the layers, by glyph name, and one entry for the free canvas. */
+// a failed write says so once, after the note of the action that wrote
+const layerStore = GlyphLayersPanel.store(window, () =>
+  queueMicrotask(() => status(`${$("status").textContent} ${GlyphLayersPanel.LOST}`.trim())));
+const keyNow = () => (canvas ? "editor.canvas" : `editor.glyph.${current}`);
+const keep = () => layerStore.put(keyNow(), lay.stack, ...sizeOf(rowsNow()));
+/** The layers NEXT on screen: the drawing becomes their fuse. */
+function showLayers(next) {
+  lay = next;
+  const [w, h] = sizeOf(rowsNow());
+  setRows(L.fuse(lay.stack, w, h));
+}
+/** The active layer's rows are ROWS (a tool drew), not an undo step. */
+const paintLayer = (rows) => showLayers({ ...lay, stack: L.paint(lay.stack, lay.active, 0, rows) });
+/** A layer action: NEXT ({stack, active, solo}) as one undo step, and NOTE in the status line. */
+function commitLayers(next, note) {
+  ed.drop();
+  undo.push(lay);
+  showLayers(next);
+  keep();
+  drawEdit();
+  if (note) status(note);
+}
+
+/** The active layer's rows are ROWS, as one undo step. */
 function set(rows) {
   ed.drop();
-  undo.push(rowsNow());
-  setRows(rows);
+  undo.push(lay);
+  paintLayer(rows);
+  keep();
   drawEdit();
 }
 
 function undoOnce() {
   ed.drop();
-  if (undo.length) { setRows(undo.pop()); drawEdit(); }
+  if (undo.length) { showLayers(undo.pop()); keep(); drawEdit(); }
 }
 
 /* The drawing surface, the selection and the fills are shared with the animator. */
 const ed = GlyphTools.surface({
   canvas: $("paint"), toolbar: $("toolbar"), context: $("context"), max: 28,
-  frame: () => rowsNow(),
-  set: (rows) => { setRows(rows); drawEdit(); },
-  begin: () => undo.push(rowsNow()),
+  frame: () => layerRows(),
+  set: (rows) => { paintLayer(rows); drawEdit(); },
+  begin: () => undo.push(lay),
   unbegin: () => undo.pop(),
-  end: () => drawEdit(),
+  end: () => { keep(); drawEdit(); },
   undo: undoOnce,
   selected: () => fills.refresh(),
+  // the canvas shows the fuse of the layers, or the active layer alone with Solo on
+  view: (rows) => L.fuse(L.paint(lay.stack, lay.active, 0, rows), ...sizeOf(rows), 0, lay.solo ? lay.active : -1),
+  shortcuts: GlyphLayersPanel.SHORTCUTS,
 });
 function thumb(c, rows) {
   const s = Math.max(1, Math.min(3, Math.floor(64 / Math.max(...sizeOf(rows)))));
@@ -274,7 +326,7 @@ function thumb(c, rows) {
   rows.forEach((r, y) => { for (let x = 0; x < r.length; x++) if (r[x] === "#") x2.fillRect(x * s, y * s, s, s); });
 }
 const fills = GlyphFills.panel($("fills"), {
-  targets: () => [rowsNow()],
+  targets: () => [layerRows()],
   mask: () => ed.mask,
   apply: ([rows]) => set(rows),
   thumb,
@@ -285,6 +337,28 @@ const script = GlyphScriptPanel.panel($("script"), {
   actions: [{ label: "Put this frame on the canvas", title: "The frame in the preview takes the place of the drawing. Undo takes it back.",
     run: (fs, i) => { set(fs[i]); status(`Frame ${i + 1} of the script is on the canvas.`); } }],
 });
+/* The Layers panel: each action is one undo step; a project file opens on the picture shown. */
+const layers = GlyphLayersPanel.panel($("layers"), {
+  state: () => lay, size: () => sizeOf(rowsNow()), frame: () => 0,
+  commit: commitLayers,
+  pick: (i) => { ed.drop(); lay = { ...lay, active: i }; drawEdit(); },
+  thumb, status,
+  name: () => (canvas ? "canvas" : current),
+  open: openLayers,
+});
+function openLayers(p, file) {
+  const [w, h] = sizeOf(rowsNow()), stack = L.toStill(p.stack), n = stack.length;
+  const frames = p.stack.some((l) => !l.held) ? " The file has frames: each layer opens with its picture of frame 1." : "";
+  const next = { stack, active: n - 1, solo: false };
+  if (p.width === w && p.height === h) return commitLayers(next, `Opened ${file}: ${n} layer${n === 1 ? "" : "s"}. Undo takes it back.${frames}`);
+  if (!G.sizeOk(p.width, p.height)) return status(`${file} is ${p.width} x ${p.height}. This editor draws up to ${G.LIMITS.width} x ${G.LIMITS.height}.`);
+  // another size: the drawing becomes a free canvas of the file's size, as the size list does
+  ed.drop();
+  canvas = L.fuse(stack, p.width, p.height); lay = next; undo = [];
+  keep();
+  drawEdit();
+  status(`Opened ${file}: ${n} layer${n === 1 ? "" : "s"} on a free canvas of ${p.width} x ${p.height}.${frames}`);
+}
 const sizeBox = GlyphTools.sizePicker($("size-box"), {
   presets: [[N, N], ...G.SIZES], value: [N, N], label: "Canvas size", ids: { select: "size", w: "size-w", h: "size-h" },
   onChange: resizeTo,
@@ -303,14 +377,21 @@ function addBug(r) {
 document.querySelectorAll("[data-op]").forEach((b) => b.addEventListener("click", () => {
   const op = b.dataset.op;
   if (op === "undo") return undoOnce();
-  if (op === "revert") { if (!canvas) set(saved[current]); return; }
-  set(op === "bug" ? addBug(rowsNow()) : G.OPS[op](rowsNow()));
+  if (op === "revert") {
+    if (!canvas) commitLayers({ stack: L.fromFrames([saved[current]]), active: 0, solo: false },
+      lay.stack.length > 1 ? "Reverted to the saved glyph, as one layer. Undo brings the layers back." : "");
+    return;
+  }
+  set(op === "bug" ? addBug(layerRows()) : G.OPS[op](layerRows()));
 }));
 $("copy-in").addEventListener("click", () => {
   if (!canvas || !current || !isGlyphSize(canvas)) return;
   const rows = canvas;
   ed.drop();
-  canvas = null; undo = [glyphs[current]]; glyphs[current] = rows;
+  // the glyph takes the canvas's layers; Undo gives the glyph its own layers back
+  const before = L.reopen(layerStore.get(`editor.glyph.${current}`), [glyphs[current]], N, N, { still: true }).stack;
+  canvas = null; undo = [{ stack: before, active: before.length - 1, solo: false }]; glyphs[current] = rows;
+  keep();
   status(`The canvas is now the ${current} glyph. Undo takes it back.`);
   drawEdit();
 });
@@ -327,6 +408,8 @@ function readRows() {
   return r.error ? { error: r.error } : { rows: r.blocks[0], more: r.blocks.length > 1 };
 }
 $("rows").addEventListener("input", () => {
+  // with layers the box shows the fuse, so typed rows apply with Apply rows only
+  if (!L.isPlain(lay.stack)) return;
   const { rows } = readRows(), [w, h] = sizeOf(rowsNow());
   if (rows && rows.length === h && rows.every((r) => r.length === w)) set(rows);
 });
@@ -335,8 +418,8 @@ $("rows-apply").addEventListener("click", () => {
   if (error) return status(error);
   const [w, h] = sizeOf(rowsNow()), { frame, trimmed } = G.fitRows(rows, w, h);
   set(frame);
-  $("rows").value = frame.join("\n");
-  status(`The rows are in the ${w} x ${h} canvas, at the top left.` + (trimmed ? " Rows larger than the canvas were cut." : "")
+  $("rows").value = rowsNow().join("\n");
+  status(`The rows are in the ${w} x ${h} canvas, at the top left` + (L.isPlain(lay.stack) ? "." : `, on the layer ${lay.stack[lay.active].name}.`) + (trimmed ? " Rows larger than the canvas were cut." : "")
     + (more ? " Only the first block was used." : ""));
 });
 
@@ -402,6 +485,17 @@ $("save").addEventListener("click", async () => {
 });
 
 GlyphTools.stampOption($("stamp-box"));
+/* The free canvas of the last visit comes back with its layers. */
+{
+  let p = null;
+  try { p = L.fromProject(layerStore.get("editor.canvas")); } catch { p = null; }
+  if (p && G.sizeOk(p.width, p.height)) {
+    const stack = L.toStill(p.stack);
+    lay = { stack, active: stack.length - 1, solo: false };
+    canvas = L.fuse(stack, p.width, p.height);
+    status(`The canvas has its ${stack.length} layer${stack.length === 1 ? "" : "s"} from your last visit.`);
+  }
+}
 drawEdit();
 
 /* Over http the site's own glyphs load as the page opens. From disk the fetch fails and the page waits for Open. */
@@ -410,11 +504,11 @@ fetch("js/mods/glyphs.js", { cache: "no-store" })
   .then((text) => {
     if (source) return;                       // a file was opened first
     // a canvas drawn on before the glyphs arrived stays on screen
-    const keep = canvas && (!isGlyphSize(canvas) || canvas.some((r) => r.includes("#"))) ? canvas : null;
+    const kept = canvas && (!isGlyphSize(canvas) || canvas.some((r) => r.includes("#"))) ? { canvas, lay, undo } : null;
     load(text);
     const n = Object.keys(glyphs).length;
     if (n) status(`${n} glyphs from the site. Save downloads glyphs.js. To save in place, open your copy.`);
-    if (keep) { canvas = keep; drawEdit(); }
+    if (kept) { ({ canvas, lay, undo } = kept); drawEdit(); }
   })
   .catch(() => {});
 </script>

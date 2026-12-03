@@ -68,38 +68,37 @@ run in the audio frame, see no slide change state between them.
 The note path runs in the audio interrupt before the smoother call that `ev_targets` sits at (about
 13,300 and 17,000 instructions into the interrupt). A note or a lock trig sets the frame in which
 no slide moves, so the frame routine returns at once in the frames where stock does its own note
-work. In the other frames the rate follows the running slides' writes (entries x voices): every
-frame up to BUDGET, every second frame up to twice it, every fourth above. A slide's voice is due
-when (voice + phase + frame) & divisor is 0, its phase the next in turn counted from its first
-voice: slides on one voice take turns by phase, and the voices of one slide by number. A slide ends
-once each voice that follows it has had its targets. A slide catches up by the clock. A slide on
-one voice, when due, writes each value as it computes it; one on more voices computes its values,
-then writes each due voice.
+work. In the other frames, a cursor walks the running slides in turn, up to a hard cap of BUDGET
+(256) value writes per frame, each start that the frame routine drained first counting as 16
+(`DRAIN_CHARGE_SHIFT`). A slide gets a turn only when one of its voices fits what is left; else the
+walk stops, and that slide goes first in the next frame. A multi-voice slide that does not fit
+whole updates the voices that fit, its other voices take the next turn (`B_VNEXT`), and the walk
+goes on, so a slide wider than the cap holds no other slide back. A slide ends once each voice that
+follows it has had its targets, and catches up by the clock. An unrevoked single-voice note slide
+with no joining window left (`B_SLOT == 0`) updates in a 16-instruction loop that reads no
+`owners` and writes no entry back; multi-voice, lock-trig and revoked slides check `owners`.
 
-A start costs about what stock's applier costs for the same locks. Before stock's restore, the note
-hook clears the voice's lock bits of the slots the slide writes (the restore would set them to the
-sound's value, which the start overwrites). When the voice keeps its sound (stock loads a sound
-whole when the event names one at + 64 or the voice has another, `0x40026bae..0x40026bee`), the
-restore and the applier leave those slots. The voice then takes each start value from the track's
-last voice in that hook (`sv_take`), and the hook after the applier sets their lock bits
-(`queue_note`). The rest of the start waits in a queue for a later frame or the next lock trig
-(`drain`): the entries' values, read back from the voice, and the owners. It keeps the note's clock,
-and no slide moves in the note's frame, so the wait changes no value. A later note of the same trig
-in that frame (a chord) takes its values from the note before it in the same way, so its join at
-the drain claims owners and lock bits only: a knob or CC written to its voice since its frame
-stays. A whole-sound load starts its slide at once, after the applier.
-
-A trig whose sound has another machine or filter type than the track's last voice's sound, or
-than the track's own sound in the kit when the track has no voice of its own, changes at once. The
-note path finds the kit's sound of track t at `[0x800052a0]` + 52 + 1163 t (`0x40026714`).
+A start costs less than stock's restore and applier for the same locks. When the voice keeps its
+sound (stock loads a sound whole when the event names one at + 64 or the voice has another,
+`0x40026bae..0x40026bee`), the voice takes each start value from the track's last voice in `h_pre`
+(`sv_take`, reading compact 1-byte slots in cache line 2 for up to 16 locks, and skipping the
+`STATE` self-write when the voice is its own last voice). If no non-sliding lock bit remains in
+`LOCKMASK`, stock's empty restore (`0x400daf44`) is skipped. If every lock slides (`B_NRES == 0`)
+and stock's applier is unhooked (`g_applier_stock`), `h_pre` also finishes the queued start and
+jumps straight to `POST_BACK` (`0x40026c44`), avoiding `h_apply`, `h_post` and redundant `LOCKMASK`
+writes in one round trip. The rest of the start waits in a queue for a later frame or the next lock
+trig (`drain`): the entries' values, read back from the voice, and the owners. It keeps the note's
+clock, and no slide moves in the note's frame, so the wait changes no value. A later note of the
+same trig in that frame (a chord) takes its values from the note before it in the same way, so its
+join at the drain claims owners only: a knob or CC written to its voice since its frame stays. A
+whole-sound load starts its slide at once, after the applier.
 
 The applier gets the trig's own list, as on stock, so a mod that reads the list there (arpplocks'
 arp locks past the stock entries, + 828) reads it unchanged. At step evaluation prepare moves the
-locks that do not slide to the front of the list, and for a note of the slide the list's count is
-lowered to them for the applier's call, then put back. When every lock slides the applier is not
-called, if its first instruction is stock's (`lea -44(%sp),%sp`): stock's applier then writes
-nothing. A mod that has hooked its entry is called (arpplocks' check of the last note's list
-needs every call).
+locks that do not slide to the front of the list and checks once whether stock's applier entry
+(`0x400db092`) is still stock's (`g_applier_stock`). For a note of the slide the list's count is
+lowered to the non-sliding locks for the applier's call, then put back. When every lock slides and
+`g_applier_stock` is set, the applier is not called; a mod that has hooked its entry is called.
 
 ## STOP and a pattern change
 
@@ -196,12 +195,14 @@ HALF_TICK_UNITS = 28125         # 450,000 / 16: a half-step is ticks per step x 
 
 # the engine's sizes
 MAX_ENTRIES = 101
-HEADER_BYTES = 100              # each buffer: its header, then its entries (B_ENT)
+HEADER_BYTES = 112              # each buffer: its header (with 16-byte B_SLOTS), then its entries (B_ENT)
 BUF_SIZE = -(-(HEADER_BYTES + 8 * MAX_ENTRIES) // 16) * 16   # each buffer on a line of the cache (16 bytes)
 POOL_N = 96
 HEADER_LONGS = HEADER_BYTES // 4  # what a lock trig's voice slide copies before its entries
-BUDGET = 512                    # value writes in a frame before slides move every second frame
-BUDGET2 = 2 * BUDGET            # above it, every fourth frame
+BUDGET = 256                    # hard cap on value writes per frame via the round-robin cursor
+DRAIN_CHARGE_SHIFT = 4          # each start drained in a frame counts as 1 << 4 = 16 writes of BUDGET
+VOICE_SOUND_INDEX = (VOICE_SOUND - SRC) // 4   # a4 recreated on fast paths past stock's restore
+RESTORE_SKIP_BACK = 0x40026C20  # note path: past stock's empty restore call and its argument pop
 MACHINES = 4                    # stock's machines with an eligibility row (Waverider: shared only)
 FILTERS = 6
 
@@ -299,14 +300,16 @@ LABELS = ("slide_frame", "h_prep", "h_pre", "h_apply", "h_post", "h_lock", "upda
           "lock_slide", "release", "u_arrive", "add_entry", "slot_slides", "set_length", "ui_draw",
           "ui_knob", "copy_hook", "paste_hook", "euc_read", "euc_set", "set_sld", "sld_bits",
           "f_stopped", "f_cut", "u_foreign", "w_owner", "sv_machine", "n_join", "m_vserial",
-          "m_vslide", "l_slides", "u_taken", "u_back", "w_alone", "let_go", "w_stale", "frame_work", "frame_exit", "wv_each",
-          "p_uncounted", "f_note", "w_due", "u_all", "sv_returns",
-          "a_none", "p_whole", "sv_claim", "u_one", "u_single", "us_each", "u_foreign_all",
-          "w_owner_all", "a_stock", "a_part", "l_part", "p_dropped", "p_early",
+          "m_vslide", "l_slides", "u_taken", "u_back", "w_alone", "let_go", "w_stale", "frame_work", "frame_exit",
+          "wv_each", "wv_fast_each", "p_uncounted", "f_note", "u_all", "sv_returns",
+          "a_none", "p_whole", "sv_claim", "u_one", "u_single", "us_each", "us_own_each", "us_init_each",
+          "u_foreign_all", "w_owner_all", "a_stock", "a_part", "l_part", "p_dropped", "p_early",
           "p_preview", "preview_off", "drop_earlier", "p_nolist", "w_unplayed", "u_foreign_end",
           "p_next_machine", "last_voice", "l_machine", "revoke", "l_revoke", "k_held", "p_track", "ui_push",
           "p_knob", "p_release", "p_page", "d_locked", "drain", "drain_due", "queue_note", "d_later",
-          "d_join", "d_dropped", "d_values", "d_claim", "lv_kit", "q_full", "q_whole", "q_later", "p_queued", "s_target", "s_novel", "bss_start")
+          "d_join", "d_dropped", "d_values", "d_claim", "lv_kit", "q_full", "q_whole", "q_later", "p_queued",
+          "s_target", "s_novel", "s_same_sound", "p_restore_whole", "p_need_restore", "p_applier_stock",
+          "h_fast_exit", "pre_skip_restore", "u_foreign_own", "d_each", "bss_start")
 
 # Read, not written: the code the hooks rely on.
 CONTEXT = (
@@ -326,15 +329,22 @@ CONTEXT = (
     (0x400265C0, bytes.fromhex("2c3c400db092"), "lock-trig loop: the applier in d6, which h_lock calls directly"),
     (0x40026708, bytes.fromhex("24280040661a2428003c6614343c048b4c032800068200000034d4b9800052a0"),
      "note path: a note's sound, event + 64, else + 60, else the kit's: 1163 x track + 52 + [0x800052a0]"),
-    (0x40026BB2, bytes.fromhex("49ec05ee670e"), "note path: a sound at event + 64 loads whole into the voice"),
-    (0x40026BC6, bytes.fromhex("2028003c660a202eff90d0b9800052a0b0b3cc006706"),
-     "note path: event + 60 (or the kit's) against the voice's sound, a3 = SRC: VOICE_SOUND by voice"),
-    (0x40026C0E, bytes.fromhex("487980003af02f024eb9400daf44"), "note path: the restore, before the applier"),
-    (0x40026C20, bytes.fromhex("206effdc20280054"), "note path: the event's list"),
+    (0x40026BB2, bytes.fromhex(
+        "49ec05ee670e2f022f004ebae8de42b3cc00603c2028003c660a202eff90d0b9800052a0b0b3cc0067062f022f00"
+        "601c20020680000005ee20330c00661c206eff902f02d1f9800052a02f084ebae89c2f024eb9400db05260102f00"
+        "487980003af02f024eb9400daf444fef000c206effdc20280054"),
+     "note path: sound load vs restore caller block skipped when the voice keeps its sound and mask is empty"),
+    (0x40026C20, bytes.fromhex(
+        "206effdc202800546714487980003af02f002f024eb9400db0924fef000c42b94058e55052876000fdb2"),
+     "note path: list check, applier call, FRAME_FLAG clear and loop tail skipped by h_fast_exit"),
+    (0x400DAF44, bytes.fromhex(
+        "4fefffd848d77c7c242f002c223c000000ca20027a65e9884c0218004c025800226f00307c0149f98000de60"
+        "068100000022e28920404280d1fc4664b26c2410673c26024483c4832a6f0034781f04c298822444d5c047f5aa00"
+        "4bf258102406d5c1e9aa4deb00143396da024682776b0014c590484342432983ac0060c05888068000000020"
+        "0c800000008066b04cd77c7c4fef00284e75"),
+     "the restore body: does nothing when the voice's lock mask is zero"),
     (0x40027B04, bytes.fromhex("2239402a0dec2001d080"), "audio interrupt: the clock's rate, twice"),
     (0x40027B16, bytes.fromhex("23c880005398"), "audio interrupt: the clock"),
-    (0x400DAF7C, bytes.fromhex("d1fc4664b26c"), "the restore: the lock bits"),
-    (0x400DAFB2, bytes.fromhex("776b0014"), "the restore: the sound's value at + 20 + 2 slot"),
     (0x400DB0BE, bytes.fromhex("41ea0014"), "the applier: the entries from + 20"),
     (0x400DB0D4, bytes.fromhex("b2aa0008"), "the applier: the count at + 8"),
     (0x400DB0FC, bytes.fromhex("8fb10c00"), "the applier: the lock bit"),
@@ -385,42 +395,44 @@ elig_filter:
 {ELIG_FILTER}
     .balign 16
 bss_start:
-    .equ g_frame, bss_start + 0
-    .equ g_start, bss_start + 4
-    .equ g_head, bss_start + 8
-    .equ g_free, bss_start + 12
+    .equ g_head, bss_start + 0
+    .equ g_applier_stock, bss_start + 4
+    .equ g_note, bss_start + 8
+    .equ g_frame, bss_start + 12
     .equ g_bump, bss_start + 16
-    .equ g_div, bss_start + 20
-    .equ g_wsum, bss_start + 24
-    .equ g_rr, bss_start + 28
-    .equ g_note, bss_start + 32
-    .equ g_lock_list, bss_start + 36
-    .equ g_lock_n, bss_start + 84
-    .equ g_lock_save, bss_start + 88
-    .equ g_knob, bss_start + 40
-    .equ g_ptn, bss_start + 44
-    .equ g_cut_step, bss_start + 48
-    .equ g_cut_wait, bss_start + 52
-    .equ g_cut_at, bss_start + 56
-    .equ g_cut_now, bss_start + 60
-    .equ g_owned, bss_start + 64
-    .equ g_played, bss_start + 68
-    .equ g_stop_edge, bss_start + 72
-    .equ g_due, bss_start + 76
-    .equ g_due_now, bss_start + 80
-    .equ g_qn, bss_start + 92
-    .equ g_qframe, bss_start + 96
-    .equ g_qclock, bss_start + 100
-    .equ tracks, bss_start + 128
-    .equ vslide, tracks + 16 * T_SIZE
-    .equ vserial, vslide + 64
-    .equ g_queue, vserial + 16
-    .equ owners, g_queue + 8 * QUEUE_N
+    .equ g_start, bss_start + 20
+    .equ g_qn, bss_start + 24
+    .equ g_qframe, bss_start + 28
+    .equ lastv, bss_start + 32
+    .equ vserial, bss_start + 48
+    .equ vslide, bss_start + 64
+    .equ g_qclock, bss_start + 128
+    .equ g_free, bss_start + 132
+    .equ g_cursor, bss_start + 136
+    .equ g_budget, bss_start + 140
+    .equ g_stop_at, bss_start + 144
+    .equ g_due_now, bss_start + 148
+    .equ g_owned, bss_start + 152
+    .equ g_lock_list, bss_start + 156
+    .equ g_lock_n, bss_start + 160
+    .equ g_lock_save, bss_start + 164
+    .equ g_knob, bss_start + 168
+    .equ g_ptn, bss_start + 172
+    .equ g_cut_step, bss_start + 176
+    .equ g_cut_wait, bss_start + 180
+    .equ g_cut_at, bss_start + 184
+    .equ g_cut_now, bss_start + 188
+    .equ g_played, bss_start + 192
+    .equ g_stop_edge, bss_start + 196
+    .equ g_drained, bss_start + 200
+    .equ g_queue, bss_start + 208
+    .equ tracks, g_queue + 8 * QUEUE_N
+    .equ owners, tracks + 16 * T_SIZE
     .equ pool, owners + {OWNERS_BYTES}
 """
 OWNERS_BYTES = 16 * 2 * SLOTS          # a word for each voice and slot
 QUEUE_N = 16                           # the starts one frame's notes queue: a note per voice
-BSS_BYTES = 128 + 16 * 64 + 64 + 16 + 8 * QUEUE_N + OWNERS_BYTES + POOL_N * BUF_SIZE
+BSS_BYTES = 336 + 16 * 64 + OWNERS_BYTES + POOL_N * BUF_SIZE
 
 
 def masks(stock: bytes, os: str = "1.11") -> dict[str, list[tuple[int, int, int, int]]]:

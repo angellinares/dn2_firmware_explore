@@ -65,10 +65,12 @@ frames at 120 BPM.
 - `retrig` (rule 5): each retrig note of step 5 starts on the line, and every voice lands together.
 - `retrig-dense`: the same with every knob of six pages locked too, so that the retrig voices' writes
   pass the budget and the voices move in turns: each still starts on the line and lands.
+- `retrig-dense-overlap`: that retrig while step 1's 16-step slide runs on its own voice, which keeps
+  to its line.
 - `overlap` (rule 11): step 5's slide starts where step 1's slide was; step 1's goes on.
 - `chord`, `unison`, `arp`: each voice of a chord on step 5, each of the three voices of its note with
   UNISON on in VOICE SETUP, and each arp note of a long note on step 5 that starts during the slide,
-  follows the line.
+  follows the line. `chord` also checks that h_post returns D2-D7 and A2-A7 as stock called it.
 - `locktrig`, `locktrig-take`: under step 1's 16-step slide of knob A, a lock trig on step 5
   slides knob B on every voice of the track over a step, step 1's slide going on; or it locks
   knob A, and that voice glides from where step 1's slide was to the lock trig's value and stays.
@@ -204,14 +206,15 @@ from emu_pslide_checks import (  # noqa: E402
     APPLIER, END_POKE, FRAME_BYTES, LFO_CAPTURE, LISTED, LIST_FREED, NEXT, SLD_BITS, SLOT_A, Run, check_arpplocks,
     check_clock_back, check_conditions, check_control, check_dense, check_direct_jump, check_every_step,
     check_first_preset, check_frames_stock, check_joins, check_knob, check_knob_after, check_knob_chord,
-    check_knob_end, check_length, check_lfo4, check_lfo_locks, check_undo,
+    check_knob_end, check_knob_locktrig, check_length, check_lfo4, check_lfo_locks, check_undo,
     check_locktrig, check_locktrig_chord, check_locktrig_first, check_locktrig_next, check_locktrig_off,
     check_locktrig_preset, check_machine, check_machine_chord, check_mono, check_mono_locktrig, check_muted,
     check_next, check_next_alone, check_next_loop, check_next_micro, check_next_preset, check_next_preset_same,
     check_next_track_2, check_next_track_length, check_other_track, check_overlap, check_pattern, check_pool,
     check_preview_off, check_residual, check_restore_residual, check_return, check_same_notes, check_speed, check_steal,
     check_push, check_stock_plays, check_stock_reload, check_stop, check_stop_first, check_stop_pending, check_stop_return,
-    check_takeover, check_tempo, check_unheld, check_unison, check_whole_sound, check_words, screen, sld)
+    check_takeover, check_tempo, check_unheld, check_unison, check_whole_sound, check_words, screen, sld,
+    check_post_regs, check_retrig_overlap)
 
 STOCK = resources_dir() / "00_Firmware/Digitone_II_OS1.11_dist/Digitone_II_OS1.11.syx"
 STOCK_ZIP = resources_dir() / "00_Firmware/Digitone_II_OS1.11_dist.zip"
@@ -256,7 +259,9 @@ CONTROLS = {"u_foreign": "knob", "f_stopped": "stop", "f_cut": "pattern", "w_own
             "l_revoke": "locktrig-off", "p_next_machine": "next-preset-type", "l_machine": "locktrig-preset",
             "k_held": "knob-unheld", "u_foreign_end": "knob-end", "p_track": "next-track-2", "w_stale": "stop-first",
             "p_knob": "push", "p_release": "push", "p_page": "push", "d_locked": "push", "s_target": "knob-start",
-            "d_claim": "knob-chord-after", "lv_kit": "next-preset-first-same"}
+            "d_claim": "knob-chord-after", "lv_kit": "next-preset-first-same",
+            "p_restore_whole": "whole-sound", "p_need_restore": "restore-residual",
+            "u_foreign_own": "knob-locktrig", "p_applier_stock": "arpplocks-mono"}
 BACK = 10 * 2 * 14400                # ten frames of the clock at 120 BPM
 POST_EXCHANGE_DELAY = 2_000         # place the target write after the preceding frame's smoother
 
@@ -445,7 +450,8 @@ def run_of(d: dict, counts: list[int], screens: list) -> Run:
     return Run(d["outcome"], faults, [bytes.fromhex(c["hex"]) for c in d.get("captures", [])],
                [bytes.fromhex(r["hex"]) for r in peeks], {pc: n for pc, n in watched.items() if pc in set(counts)},
                [c["icount"] for c in d.get("captures", [])], [r["icount"] for r in peeks],
-               [(int(r["pc"], 16), [int(v, 16) for v in r["d"]]) for r in d.get("regs", [])], d.get("regs_dropped", 0),
+               [(int(r["pc"], 16), [int(v, 16) for v in r["d"] + r["a"]]) for r in d.get("regs", [])],
+               d.get("regs_dropped", 0),
                screens)
 
 
@@ -470,6 +476,7 @@ class Case:
     same_counts: tuple[int, ...] = ()   # instructions that must run as often on the build as on its control
     mods: tuple[str, ...] = ()   # other mods: the case runs on stock with them and pslide, against stock with them
     capture: str | None = None   # panel_drive's capture (pc:argument:bytes) in place of the frame to the DSP
+    keeps_regs: bool = False     # h_post must return with stock's registers (check_post_regs)
 
 
 BASE = ([1, 5], [(5, KNOB_A, 12)])
@@ -538,6 +545,9 @@ def cases() -> list[Case]:
                            + ["turn:1:10", "wait:2M"] * 3 + wait(300)), check_knob, {5: 6}),
         Case("knob-chord", tuple(BOOT + grid(*BASE, [(5, 6, ())], extra=NOTE_CHORD_5) + tap(FLTR) + wait(30) + tap(PLAY)
                                  + wait(150) + ["turn:1:10", "wait:2M"] * 3 + wait(300)), check_knob_chord, {5: 6}),
+        Case("knob-locktrig", tuple(BOOT + grid([1], [(5, KNOB_A, 12)], [(5, 4, ())], locktrigs=[5]) + tap(FLTR)
+                                    + wait(30) + tap(PLAY) + wait(90) + ["turn:1:10", "wait:2M"] * 3 + wait(100)),
+             check_knob_locktrig, {5: 4}),
         Case("knob-end", tuple(knob_end), check_knob_end, {5: 4}, target_poke=(knob_end_at, "end")),
         Case("knob-start", tuple(knob_start), check_length(4), {5: 4}, target_poke=(knob_start_at, "start")),
         Case("knob-chord-after", tuple(knob_after), check_knob_after, {5: 4}, target_poke=(knob_after_at, "after")),
@@ -594,13 +604,16 @@ def cases() -> list[Case]:
                                    + tap(RECORD) + wait(30) + tap(PLAY) + wait(200)), check_machine(True), {5: 4}),
         Case("retrig", tuple(BOOT + grid(*BASE, [(5, 4, RETRIG)]) + tap(PLAY) + wait(200)), check_joins, {5: 4}),
         Case("retrig-dense", tuple(BOOT + grid(*BASE, [(5, 4, RETRIG)], extra=EVERY_KNOB_5) + tap(PLAY) + wait(200)),
-             check_joins, {5: 4}),
+             lambda b, s: check_joins(b, s, lag=4), {5: 4}),
         Case("chord", tuple(BOOT + grid(*BASE, [(5, 4, ())], extra=NOTE_CHORD_5) + tap(PLAY) + wait(200)),
-             check_joins, {5: 4}),
+             check_joins, {5: 4}, keeps_regs=True),
         Case("unison", tuple(BOOT + UNISON_3 + grid(*BASE, [(5, 4, ())]) + tap(PLAY) + wait(200)), check_unison,
              {5: 4}),
         Case("arp", tuple(BOOT + grid(*BASE, [(5, 4, ())], extra=LONG_5) + ARP_UP + tap(PLAY) + wait(200)),
              check_joins, {5: 4}),
+        Case("retrig-dense-overlap", tuple(BOOT + grid([1, 5], [(1, KNOB_A, 30), (5, KNOB_A, 12)],
+                                                      [(1, 6, ()), (5, 4, RETRIG)], extra=EVERY_KNOB_5)
+                                           + tap(PLAY) + wait(200)), check_retrig_overlap, {1: 6, 5: 4}),
         Case("overlap", tuple(BOOT + grid([1, 5], [(1, KNOB_A, 12), (5, KNOB_A, 4)], [(1, 6, ()), (5, 4, ())])
                               + tap(PLAY) + wait(300)), check_overlap, {1: 6, 5: 4}),
         Case("locktrig", tuple(BOOT + grid([1], [(1, KNOB_A, 12), (5, KNOB_B, 6)], [(1, 6, ()), (5, 2, ())],
@@ -655,7 +668,8 @@ def cases() -> list[Case]:
                                    + [s for n in range(2, 17) for s in chord(TRK, trig(n)) + chord(FUNC, STOP)]
                                    + tap(RECORD) + wait(30) + mutes + tap(PLAY) + wait(450) + mutes + wait(200)),
              check_same_notes, {5: 2}, same_counts=(LISTED,)),
-        Case("next-chords", tuple(BOOT + grid([1, 5], [(5, KNOB_A, 12)], [(1, NEXT, ())], extra=note_chord(1))
+        Case("next-chords", tuple(BOOT + grid([1, 5], [(5, KNOB_A, 12), (5, KNOB_B, 6)], [(1, NEXT, ())],
+                                              extra=note_chord(1))
                                   + tap(RECORD) + wait(20) + chord(FUNC, RECORD)
                                   + [s for n in range(2, 17) for s in chord(TRK, trig(n)) + chord(FUNC, STOP)]
                                   + tap(RECORD) + wait(30) + tap(PLAY) + wait(200)), check_same_notes, {1: NEXT},
@@ -674,6 +688,9 @@ def cases() -> list[Case]:
                                                      locktrigs=[5], extra=long_note(1) + ARP_LOCK_5)
                                 + tap(PLAY) + wait(300) + arp_peeks), check_arpplocks, {1: 6, 5: 2},
              mods=("arpplocks",), same_counts=(APPLIER,)),
+        Case("arpplocks-mono", tuple(BOOT + MONO + grid([1, 5], [(1, KNOB_A, 12), (5, KNOB_A, 4)],
+                                                        [(1, 2, ()), (5, 2, ())]) + tap(PLAY) + wait(200)),
+             check_length(1), {1: 2, 5: 2}, mods=("arpplocks",), same_counts=(APPLIER,)),
         Case("directjump", tuple(BOOT + A02_EVERY_STEP + grid([1, 9], [(9, KNOB_A, 12)], [(9, 6, ())]) + DIRECT_JUMP_ON
                                  + tap(PLAY) + wait(150) + tap(PTN) + wait(6) + tap(trig(2)) + wait(300)),
              check_direct_jump, {9: 6}, mods=("directjump",)),
@@ -690,7 +707,7 @@ def cases() -> list[Case]:
         Case("residual", tuple(BOOT + grid(*BASE, [(5, 4, ())], extra=tap(SYN) + wait(40)
                                            + hold([5], ES.turn(KNOB_A, 2)))
                                + tap(PLAY) + wait(200)), check_residual, {5: 4}),
-        Case("restore-residual", tuple(BOOT + MONO + grid([1, 5], [(5, KNOB_A, 12)], [(5, 2, ())],
+        Case("restore-residual", tuple(BOOT + MONO + grid([1, 5], [(5, KNOB_A, 12), (5, KNOB_B, 6)], [(5, 2, ())],
                                                           extra=tap(SYN) + wait(40) + hold([1], ES.turn(KNOB_A, 2)))
                                        + tap(PLAY) + wait(250)), check_restore_residual, {5: 2}),
         Case("whole-sound", tuple(BOOT + POOL_SAVE + tap(AMP) + wait(40)
@@ -788,14 +805,20 @@ def run_case(case: Case, build: pathlib.Path, stock: pathlib.Path, counts: list[
              stock_runs: dict, regs: tuple[int, ...] = ()) -> tuple[list[str], Run]:
     image = stock if case.on_stock_only else build
     same = list(case.same_counts)
-    b = drive(image, keys(case, image, case.steps), case.ssi, ([] if case.on_stock_only else counts) + same,
-              () if case.on_stock_only else regs, case.capture)
+    fast = BR.LABELS["h_fast_exit"]
+    add_fast = not case.on_stock_only and LISTED in same
+    extra = [fast] if add_fast and fast not in counts else []
+    post = (C.POST_HOOK, C.POST_HOOK + C.POST_RETURN) if case.keeps_regs else ()
+    b = drive(image, keys(case, image, case.steps), case.ssi, ([] if case.on_stock_only else counts) + same + extra,
+              () if case.on_stock_only else tuple(regs) + post, case.capture)
+    if add_fast:
+        b.counts[LISTED] = b.counts.get(LISTED, 0) + b.counts.get(fast, 0)
     if case.on_stock_only and case.stock_steps is None:
         return problems_of(case, b, b), b
     if case.name not in stock_runs:
         stock_runs[case.name] = drive(stock, keys(case, stock, case.stock_steps or case.steps, False), case.ssi,
                                       same, (), case.capture)
-    return problems_of(case, b, stock_runs[case.name]), b
+    return problems_of(case, b, stock_runs[case.name]) + (check_post_regs(b) if post else []), b
 
 
 def compose(mods: tuple[str, ...], folder: pathlib.Path, source: pathlib.Path = STOCK_ZIP) -> pathlib.Path:
@@ -868,7 +891,8 @@ def main() -> int:
         ES.use(os_version)
         moved = {sys.modules[__name__]: ON_1_12,
                  C: {"LIST_FREED": ON_1_12["LIST_FREED"], "LISTED": ON_1_12["LISTED"]},
-                 BR: {"BLOB": bytes.fromhex(pslide.SPECS[os_version]["code"]["blob"])}}
+                 BR: {"BLOB": bytes.fromhex(pslide.SPECS[os_version]["code"]["blob"]),
+                      "LABELS": pslide.SPECS[os_version]["labels"]}}
     with osport.retarget(os_version, [sys.modules[__name__], C, BR], moved):
         print(f"OS {os_version}: stock {a.stock.name}, pattern {PATTERN:#010x}, exchange {ES.EXCHANGE}, "
               f"watch {FAULT_WATCH}")

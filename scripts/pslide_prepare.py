@@ -193,6 +193,14 @@ prep_fill:
     clr.w   B_ARRIVED(%a4)
     clr.b   B_ISNEXT(%a4)
     clr.b   B_KIND(%a4)             | KIND_NOTE (h_lock makes it a lock trig's template)
+    clr.b   B_REVOKED(%a4)
+    clr.b   B_VNEXT(%a4)
+    moveq   #0,%d0
+    move.l  {APPLIER:#x},%d1
+    cmpi.l  #{APPLIER_ENTRY:#x},%d1
+    seq     %d0
+    andi.l  #1,%d0
+    move.l  %d0,g_applier_stock
     movea.l 60(%a3),%a0
     move.l  %a0,B_SOUND(%a4)
     bsr     elig_mask
@@ -346,7 +354,10 @@ add_entry:
     addi.l  #{SRC_HEADER_BYTES},%d2
     move.w  %d2,(%a1)
     addq.l  #8,%a1
-    addq.l  #1,%d5
+    cmpi.l  #16,%d5
+    bcc.s   1f
+    move.b  %d0,B_SLOTS(%a4,%d5.l)
+1:  addq.l  #1,%d5
     move.l  %d0,%d2
     lsr.l   #5,%d2
     lsl.l   #2,%d2

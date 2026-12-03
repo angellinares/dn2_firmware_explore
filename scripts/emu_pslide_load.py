@@ -11,6 +11,9 @@ the panel in GRID RECORDING, sets SLD 16 on every trig with knob E on TRIG PAGE 
 runs 8 s, in digikit's `coupled-run` with the zero DSP peer. The control runs the same keys, so
 there knob E does nothing and every lock jumps.
 
+- `normal-4trk`: four tracks, three with slides (track 1 kick with no SLD; track 2 8th-note bass
+  with SLD 2 on steps 5 and 13 sliding two FLTR locks; track 3 pad with SLD 4 on step 9 sliding
+  four FLTR locks; track 4 syncopated part with SLD 1 on steps 7 and 14 sliding three FLTR locks).
 - `drum-full`: track 1 on FM DRUM, a trig on each of the 16 steps, every parameter that slides
   locked on every trig: 16 voices, each sliding 64 parameters.
 - `mixed-drum-full`: the same on 14 voices, tracks 15 and 16 on Waverider with a trig on every
@@ -26,18 +29,21 @@ Each run is checked:
 
 - both runs end with `coupled-run`'s gates passing, and no pass reaches the fault reporter
   (`0x4011ea6a`) or the DSP uploader's refusal (`0x400cf678`);
-- every trig of the pattern's SLD tracks has SLD 16 on the build and none on the control;
+- every trig of the pattern's SLD tracks has its expected SLD on the build and none on the control;
 - the notes, in order, are the control's, and each has its trig's lock list where the control's has
-  it (stock's lists are few, and its allocator does not check for an empty free list);
+  it (`LISTED` or `h_fast_exit`; stock's lists are few, and its allocator does not check for an empty
+  free list);
 - no audio frame from PLAY on is over the unit estimate (88,000 instructions / 1.21, digikit's
   calibration) on the build that is not over on the control;
+- in each frame whose updates examine a value, the values examined (an entry on a voice) and 16 for
+  each start the frame routine finished first (`d_each`) come to `BUDGET` (256) or fewer;
 - `mixed-drum-full`: some frames run a slide's update (it examines a slide's values) and LFO 4's
   active pass both (`addq.l #1,0x468035d8` at `0x402dfb12` in lfo4's stubs, checked in MIXED's bytes).
 
 Measured and printed for each pattern: the audio frame's median and longest pass and the frames
 over the unit estimate on both runs; pslide's frame routine, the longest pass in frames with and
-without a start; the most values its updates examined in a frame without a start (an entry on a
-voice, the unit of the update rate's budget); the note path (`0x40026bac` to `0x40026c44`) and the
+without a start; the most values its updates examined in a frame without a start, and the most
+with the drained starts' charge; the note path (`0x40026bac` to `0x40026c44`) and the
 lock-trig applier call per voice (`0x40026642` to `0x40026650`) per note against the control's same
 note; the slide buffers' high-water mark (`g_bump`, of 96).
 
@@ -77,6 +83,7 @@ from dnfw.image import objdump  # noqa: E402
 from dnfw.mods import pslide  # noqa: E402
 
 import emu_pslide as EP  # noqa: E402
+from build_pslide import BUDGET, DRAIN_CHARGE_SHIFT  # noqa: E402
 from emulib import paths  # noqa: E402
 
 BASE = 0x40000400
@@ -101,6 +108,9 @@ GATE_SCENARIOS = (("dn2.json", ("idle", "kb-chord16", "dn2-rec-play")),
                                      "load-sysex-keys")))
 GATE_SPANS = {"isr": (0x40025E36, 0x40027BC6), "evala": (0x400272D4, 0x400272DA)}
 FAULT_SPANS = {name: SPANS[name] for name in ("fault_reporter", "fault_refusal")}
+WRITE_SPANS = (("writes", "wv_each"), ("writes_wvf", "wv_fast_each"), ("writes1", "us_each"),
+               ("writes_own", "us_own_each"), ("writes_init", "us_init_each"))
+DRAIN_SPAN = ("drained", "d_each")   # a start the frame routine finishes, charged against BUDGET
 
 
 # ---- the patterns, as panel steps ----
@@ -152,6 +162,13 @@ def sld_16(keys) -> list[str]:
     return tap(EP.TRIG_PAGE) + ["wait:30M"] + tap(EP.TRIG_PAGE) + ["wait:30M"] + held(keys, turns)
 
 
+def sld_val(keys, value: int) -> list[str]:
+    """SLD VALUE (1..6) on KEYS: TRIG PAGE 2 (from another page), trigs held, knob E VALUE units"""
+    unit = EP.ES.COUNTS_PER_UNIT
+    turns = ["wait:30M"] + [f"turn:{EP.KNOB_E}:{unit}", "wait:30M"] * value
+    return tap(EP.TRIG_PAGE) + ["wait:30M"] + tap(EP.TRIG_PAGE) + ["wait:30M"] + held(keys, turns)
+
+
 def three_note_chord(step: int) -> list[str]:
     out = [f"press:{EP.trig(step)}", "wait:40M", f"tap:{EP.STACK}", "wait:60M", f"release:{EP.trig(step)}", "wait:30M"]
     for semitones in (4, 3):
@@ -180,12 +197,13 @@ LFO4_TUNE_STEPS = 1                  # LFO 4's DEST one step on from its first: 
 class Pattern:
     name: str
     steps: tuple[str, ...]           # from the ready point to PLAY, PLAY last
-    sld_tracks: tuple[int, ...]      # tracks whose trigs all have SLD 16
-    trigs: int                       # the trigs on each of them
+    sld_tracks: tuple[int, ...]      # tracks checked for SLD words
+    trigs: int                       # trigs per SLD track (when expected_sld is None)
     mixed: bool = False
+    expected_sld: tuple[int, ...] | None = None    # exact per-trig SLD list across sld_tracks
 
 
-# the trigs of each pattern but dense-80 (default: every step) and those locked high (default: odd steps)
+# the trigs of each pattern but dense-80/normal-4trk (default: every step) and those locked high (default: odd steps)
 KEYS = {"chord-retrig": ([1, 9], [9]), "stagger-locks": ([1, 3, 5, 7, 9, 11, 13, 15], [3, 5, 11, 13])}
 STAGGER_LOCK_TRIGS = (3, 7, 11, 15)
 
@@ -194,12 +212,32 @@ def pattern(name: str) -> Pattern:
     """NAME's keys from the ready point to PLAY"""
     if name == "dense-80":
         return dense_80()
+    if name == "normal-4trk":
+        return normal_4trk()
     drum, mixed = name in ("drum-full", "mixed-drum-full"), name == "mixed-drum-full"
     keys, high = KEYS.get(name, (list(range(1, 17)), list(range(1, 17, 2))))
     out = (tap(EP.NO) + ["wait:58M"] + machines(drum, mixed) + tap(EP.RECORD) + ["wait:4M"] + place(name, keys)
            + ["wait:4M"] + every_lock(keys, high, DRUM_SYN if drum else FM_SYN, refresh_amp_mode=drum)
            + before_sld(name, mixed) + sld_16(keys) + after_sld(name, mixed))
     return Pattern(name, tuple(out + tap(EP.RECORD) + ["wait:4M"] + tap(EP.PLAY)), (1,), len(keys), mixed)
+
+
+def normal_4trk() -> Pattern:
+    """Four tracks, three with slides: realistic pattern beside the five stress patterns"""
+    out = tap(EP.NO) + ["wait:58M"] + tap(EP.FLTR) + ["wait:20M"] + tap(EP.RECORD) + ["wait:4M"]
+    out += select(1) + [s for n in (1, 5, 9, 13) for s in tap(EP.trig(n))] + ["wait:4M"]
+    out += select(2) + [s for n in (1, 3, 5, 7, 9, 11, 13, 15) for s in tap(EP.trig(n))] + ["wait:4M"]
+    out += lock_values([1, 9], [5, 6], -10) + lock_values([5, 13], [5, 6], 10)
+    out += sld_val([5, 13], 3) + tap(EP.FLTR) + ["wait:20M"]
+    out += select(3) + [s for n in (1, 9) for s in tap(EP.trig(n))] + ["wait:4M"]
+    out += lock_values([1], [1, 2, 5, 6], -10) + lock_values([9], [1, 2, 5, 6], 10)
+    out += sld_val([9], 4) + tap(EP.FLTR) + ["wait:20M"]
+    out += select(4) + [s for n in (1, 4, 7, 11, 14) for s in tap(EP.trig(n))] + ["wait:4M"]
+    out += lock_values([1, 11], [1, 5, 6], -10) + lock_values([7, 14], [1, 5, 6], 10)
+    out += sld_val([7, 14], 2) + tap(EP.FLTR) + ["wait:20M"]
+    expected = (0, 0, 3, 0, 0, 0, 3, 0, 0, 4, 0, 0, 2, 0, 2)
+    return Pattern("normal-4trk", tuple(out + tap(EP.RECORD) + ["wait:4M"] + tap(EP.PLAY)),
+                   (2, 3, 4), 0, expected_sld=expected)
 
 
 def dense_80() -> Pattern:
@@ -259,7 +297,7 @@ def after_sld(name: str, mixed: bool) -> list[str]:
     return out
 
 
-NAMES = ("drum-full", "mixed-drum-full", "stagger-locks", "dense-80", "chord-retrig")
+NAMES = ("normal-4trk", "drum-full", "mixed-drum-full", "stagger-locks", "dense-80", "chord-retrig")
 
 
 def events(steps: list[str]) -> tuple[list[dict], int, int]:
@@ -362,7 +400,9 @@ def frames(r: Report, play: int, end: int, names) -> Frames:
     split = {name: per_frame(found, isr) for name, found in rows.items()}
     period = next(s["period"] for s in r.report["spans"] if s["name"] == "isr")
     listed_at = [at for at, _ in rows["listed"]]
-    listed = [bisect.bisect_left(listed_at, at + n) > bisect.bisect_left(listed_at, at)
+    fast_at = [at for at, _ in rows.get("fast_exit", [])]
+    listed = [(bisect.bisect_left(listed_at, at + n) > bisect.bisect_left(listed_at, at))
+              or (bisect.bisect_left(fast_at, at + n) > bisect.bisect_left(fast_at, at))
               for at, n in rows["note"] if lo <= at < hi]
     return Frames([n for _, n in isr], {name: c for name, (c, _) in split.items()},
                   {name: i for name, (_, i) in split.items()},
@@ -428,15 +468,20 @@ def check(p: Pattern, b: Report, c: Report, play: int, end: int, spans: tuple[di
     if failed:
         return failed, {}
     built, stock = sld_words(b, p), sld_words(c, p)
-    want = p.trigs * len(p.sld_tracks)
-    problems = [] if built == [SLD_16] * want and stock == [0] * want else [
-        f"setup: {len(built)} trigs with SLD {sorted(set(built))} on the build, {len(stock)} with "
-        f"{sorted(set(stock))} on the control, not {want} with 16 and 0"]
+    want_build = list(p.expected_sld) if p.expected_sld is not None else [SLD_16] * (p.trigs * len(p.sld_tracks))
+    want_stock = [0] * len(want_build)
+    problems = [] if built == want_build and stock == want_stock else [
+        f"setup: build SLD {built}, control SLD {stock}, not {want_build} and {want_stock}"]
     fb, fc = frames(b, play, end, spans[0]), frames(c, play, end, spans[1])
     problems += frame_problems(fb, fc)
     result = measures(fb, fc, writes) | {"pool_high_water": int(b.report["peek"]["g_bump"], 16)}
+    if writes:
+        over = [i for i, n in enumerate(charged(fb)) if n > BUDGET]
+        if over:
+            problems.append(f"{len(over)} frames examine more than {BUDGET} values with their drained starts' "
+                            f"charge, from frame {over[0]}")
     if p.mixed and writes:
-        wrote = [a + b for a, b in zip(fb.counts["writes"], fb.counts["writes1"])]
+        wrote = total_writes(fb)
         both = sum(1 for i, n in enumerate(wrote) if n and fb.counts["lfo4"][i])
         result["frames_with_slide_updates_and_lfo4"] = both
         if not both:
@@ -458,13 +503,25 @@ def frame_problems(fb: Frames, fc: Frames) -> list[str]:
     return out
 
 
+def total_writes(fb: Frames) -> list[int]:
+    """Total values examined per audio frame across all update write loops"""
+    zero = [0] * len(fb.lengths)
+    return [sum(each) for each in zip(*(fb.counts.get(span, zero) for span, _ in WRITE_SPANS))]
+
+
+def charged(fb: Frames) -> list[int]:
+    """Each audio frame's values examined, plus its drained starts at the frame routine's charge, in the
+    frames whose updates examine a value"""
+    drained = fb.counts.get(DRAIN_SPAN[0], [0] * len(fb.lengths))
+    return [n + (d << DRAIN_CHARGE_SHIFT) if n else 0 for n, d in zip(total_writes(fb), drained)]
+
+
 def measures(fb: Frames, fc: Frames, writes: bool) -> dict:
     """The audio frames on both runs, and pslide's frame routine and hooks on the build (fb): in frames
     without a start (no note and no lock trig) and with one"""
     quiet = [i for i in range(len(fb.lengths)) if not fb.counts["note"][i] and not fb.counts["lock"][i]]
     started = sorted(set(range(len(fb.lengths))) - set(quiet))
-    wrote = [a + b for a, b in zip(fb.counts.get("writes", [0] * len(fb.lengths)),
-                                   fb.counts.get("writes1", [0] * len(fb.lengths)))]
+    wrote = total_writes(fb) if writes else []
     slide = fb.inside["slide"]
     return {
         "frames": len(fb.lengths), "control_frames": len(fc.lengths),
@@ -474,6 +531,8 @@ def measures(fb: Frames, fc: Frames, writes: bool) -> dict:
         "slide_max_without_start": max((slide[i] for i in quiet), default=0),
         "slide_max_with_start": max((slide[i] for i in started), default=0),
         "examined_max_without_start": max((wrote[i] for i in quiet), default=0) if writes else None,
+        "charged_max": max(charged(fb), default=0) if writes else None,
+        "fast_exits": sum(fb.counts.get("fast_exit", [0])),
         "note_path": paired(fb.passes.get("note", []), fc.passes.get("note", [])),
         "lock_per_voice": paired(fb.passes.get("lock", []), fc.passes.get("lock", [])),
         "prep": {"count": len(fb.passes.get("prep", [])), "max": max(fb.passes.get("prep", [0]))},
@@ -483,10 +542,12 @@ def measures(fb: Frames, fc: Frames, writes: bool) -> dict:
 def spans_of(image: pathlib.Path, mixed: bool, slides: bool, writes: bool) -> dict:
     spans = dict(SPANS)
     if slides:
+        blob, va = bytes.fromhex(pslide.SPEC["code"]["blob"]), pslide.SPEC["code"]["va"]
         spans["slide"] = (LABELS["frame_work"], LABELS["frame_exit"])
+        fast = objdump.disassemble(blob[LABELS["h_fast_exit"] - va:][:8], LABELS["h_fast_exit"])[0]
+        spans["fast_exit"] = (fast.address, fast.end)
         if writes:
-            blob, va = bytes.fromhex(pslide.SPEC["code"]["blob"]), pslide.SPEC["code"]["va"]
-            for span, label in (("writes", "wv_each"), ("writes1", "us_each")):
+            for span, label in (*WRITE_SPANS, DRAIN_SPAN):
                 first = objdump.disassemble(blob[LABELS[label] - va:][:8], LABELS[label])[0]
                 spans[span] = (first.address, first.end)
     if mixed:

@@ -29,6 +29,10 @@ HOLD = 50                            # frames a slide must stay on its target af
 LIST_FREED = 0x401389CA              # the list release's free: the list's count reached 0
 APPLIER = 0x400DB092                 # the lock applier's entry (arpplocks hooks it)
 LISTED = 0x40026C2A                  # the note path's applier call: the note's trig has a lock list
+POST_HOOK = 0x40026C3E               # the note path's jump to h_post, which returns 6 bytes on (POST_BACK)
+POST_RETURN = 6
+KEPT = (*range(2, 8), *range(10, 16))   # D2-D7 and A2-A7 in a register record (D0-D7, then A0-A7)
+REG_NAMES = tuple(f"d{k}" for k in range(8)) + tuple(f"a{k}" for k in range(8))
 END_POKE = 0x0800                    # the target a knob-like write sets in a slide's last frame (knob-end)
 # the values the LFO evaluator reads (lfo-locks), as the smoother gives them: word 17 + 101 voice + slot
 VALUES_HEADER, VALUES_VOICE, LFO_VOICES = 34, 202, 2
@@ -47,7 +51,7 @@ class Run:
     counts: dict[int, int]
     icounts: list[int] = dataclasses.field(default_factory=list)    # each captured frame's instruction count
     peek_at: list[int] = dataclasses.field(default_factory=list)    # each peek's instruction count
-    regs: list[tuple[int, list[int]]] = dataclasses.field(default_factory=list)   # (pc, D0-D7) at each logged hit
+    regs: list[tuple[int, list[int]]] = dataclasses.field(default_factory=list)   # (pc, D0-D7 A0-A7) at each hit
     regs_dropped: int = 0        # hits past panel_drive's log
     screens: list[list[list[int]]] = dataclasses.field(default_factory=list)   # each frame: step's 64 rows of 128 pixels
 
@@ -440,6 +444,41 @@ def check_knob_chord(b: Run, s: Run) -> list[str]:
     return out + [f"voice {v}: {p}" for v in voices for p in check_knob(b, s, v)]
 
 
+def check_knob_locktrig(b: Run, s: Run) -> list[str]:
+    """Rule 1 on a lock trig's slide (`u_single_owned`): turning knob A stops the slide and follows the knob"""
+    _, v = b.note(0)
+    at, length = round(4 * STEP), 4 * STEP
+    a, target = b.value(at, v), s.value(at + 2, v)
+    series, knob = b.series(v, SLOT_A), s.series(v, SLOT_A)[-1]
+    tolerance = max(2, abs(target - a) // 512)
+    leave = next((f for f in range(at, len(series))
+                  if abs(series[f] - (a + (target - a) * (f - at) / length)) > tolerance), None)
+    if leave is None or leave >= round(at + length):
+        return ["the value stays on the slide"]
+    if target in series[leave:] or series[-1] != knob:
+        return [f"after frame {leave} it ends on {series[-1]}, the knob {knob}, the lock {target}"]
+    return []
+
+
+def check_post_regs(b: Run) -> list[str]:
+    """Each pass of h_post returns to the note loop with D2-D7 and A2-A7 as stock had them at the call"""
+    if b.regs_dropped:
+        return [f"{b.regs_dropped} register records past panel_drive's log"]
+    hits = [(pc, r) for pc, r in b.regs if pc in (POST_HOOK, POST_HOOK + POST_RETURN)]
+    calls = [n for n, (pc, _) in enumerate(hits) if pc == POST_HOOK]
+    if not calls:
+        return ["h_post never runs"]
+    return [problem for n in calls for problem in post_pass(hits, n)]
+
+
+def post_pass(hits: list[tuple[int, list[int]]], n: int) -> list[str]:
+    """The h_post pass whose call is HITS[N]: its return is the next record, with the same D2-D7 and A2-A7"""
+    if n + 1 == len(hits) or hits[n + 1][0] == POST_HOOK:
+        return [f"h_post's pass at register record {n} does not return to the note loop"]
+    call, ret = hits[n][1], hits[n + 1][1]
+    return [f"h_post returns {REG_NAMES[k]} as {ret[k]:#x}, called with {call[k]:#x}" for k in KEPT if ret[k] != call[k]]
+
+
 def check_stop(b: Run, s: Run) -> list[str]:
     leave, series, end, _ = leaves(b, s)
     if leave is None or leave >= end:
@@ -493,10 +532,11 @@ def check_machine_chord(b: Run, s: Run) -> list[str]:
     return out + [p for v in voices for p in as_stock_from(b, s, v, SLOT_A, b.note(1)[0] - 2, f"voice {v}")]
 
 
-def check_joins(b: Run, s: Run) -> list[str]:
-    """Retrig, chord and arp: every voice that starts during step 5's slide starts on its line and
-    lands on the lock with it."""
+def check_joins(b: Run, s: Run, lag: int = 2, start: int | None = None) -> list[str]:
+    """Retrig, chord and arp: every voice that starts during step 5's slide starts on its line (from
+    START, or stock's value before step 5) and lands on the lock with it (within LAG frames of arrival)."""
     a, target = ends(s)
+    a = a if start is None else start
     k, _ = b.note(1)
     out, length = [], 4 * STEP
     later = [i for i, (frame, _) in enumerate(b.notes) if k <= frame < k + length]
@@ -509,7 +549,7 @@ def check_joins(b: Run, s: Run) -> list[str]:
             got = b.value(frame, v)
             if abs(got - line) > max(2, abs(target - a) // 512):
                 out.append(f"voice {v} starts in frame {frame} on {got}, the line {line:.0f}")
-            if b.value(round(k + length) + 2, v) != target:
+            if b.value(round(k + length) + lag, v) != target:
                 out.append(f"voice {v} is not on the lock after the slide")
     return out
 
@@ -518,6 +558,26 @@ def check_unison(b: Run, s: Run) -> list[str]:
     """UNISON on with three voices: step 5's note plays on three voices, and each follows the line"""
     voices = b.voices(1)
     return ([] if len(voices) == 3 else [f"step 5 plays {len(voices)} voices, not 3"]) + check_joins(b, s)
+
+
+def check_retrig_overlap(b: Run, s: Run) -> list[str]:
+    """A dense retrig on step 5 (every knob locked, SLD 4) while step 1's 16-step slide runs on its
+    own voice: step 1's voice keeps to its line while the retrig's voices take turns under the cap,
+    until a retrig note takes that voice, and each voice of the retrig starts on its line from step 1's
+    value and is on the lock 4 frames after the slide's end"""
+    _, v1 = s.note(0)
+    lock1 = s.value(2, v1)
+    (_, b1), (bk5, _) = b.note(0), b.note(1)
+    sound, length, lag = b.value(0, b1), 16 * STEP, 4
+    series, out = b.series(b1, SLOT_A), []
+    tolerance = max(2, abs(lock1 - sound) // 512) + abs(lock1 - sound) * lag / length
+    taken = next((frame for frame, mask in b.notes[1:] if mask >> b1 & 1), len(series))
+    for k in range(bk5, min(round(bk5 + 4 * STEP), taken)):
+        line = sound + (lock1 - sound) * k / length
+        if abs(series[k] - line) > tolerance:
+            out.append(f"step 1's voice: frame {k} reads {series[k]}, the line {line:.0f}")
+            break
+    return out + check_joins(b, s, lag, b.value(bk5, b1))
 
 
 def check_overlap(b: Run, s: Run) -> list[str]:
@@ -827,8 +887,8 @@ def check_whole_sound(b: Run, s: Run) -> list[str]:
 
 
 def check_dense(b: Run, s: Run) -> list[str]:
-    """A lock trig on step 5 locking every knob of six pages, SLD 2, on 16 voices: its first frame
-    counts over 1,024 writes, so slides move every fourth then every second frame, and each still lands"""
+    """A lock trig on step 5 locking every knob of six pages, SLD 2, on 16 voices: its 16 voices x 43
+    locks pass the 256-write frame cap, so voices rotate in turns across 4 frames, and each lands"""
     at, out = round(4 * STEP), []
     for v in range(16):
         out += glides(b, v, SLOT_A, at, 2 * STEP, b.value(at, v), s.value(at + 2, v), f"voice {v}", lag=4)

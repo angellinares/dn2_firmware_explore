@@ -43,18 +43,17 @@ BASE = 0x40000400
 SPECS = specs.load(__file__, "pslide")         # one per OS version (issue #382)
 SPEC = SPECS["1.11"]
 # Bytes in the chunk that only look like RAM above BSS (`dnfw.mods.ramcheck`), each disassembled
-# with objdump -m m68k:cfv4e on 2026-11-28. The places move with the code, so a change to the chunk
+# with objdump -m m68k:cfv4e on 2026-12-02. The places move with the code, so a change to the chunk
 # needs them read again.
 NOT_RAM = (
-    0x46C001DC, 0x46C00612, 0x46C0071A, 0x46C0075A, 0x46C00776,
+    0x46C00262, 0x46C007BA, 0x46C008C2, 0x46C00902, 0x46C0091E,
                              # move.w #0x2700,%sr (46 fc 27 00)
-    0x46C00652, 0x46C00754, 0x46C0076C, 0x46C0078A,
+    0x46C007FA, 0x46C008FC, 0x46C00914, 0x46C00932,
                              # move.w %d5,%sr (46 c5) and the next instruction
-    0x46C00288,
-                             # not.l %d1 ; and.l %d1,%d0 (46 81 c0 81)
-    0x46C003E0, 0x46C00710, 0x46C00BD2, 0x46C00BDA, 0x46C00BE2, 0x46C00BEA, 0x46C00C74,
-                             # not.l %d0 ; and.l %d0,%d4 (46 80 c8 80)
-    0x46C01406, 0x46C014EE,
+    0x46C002C6, 0x46C0050C, 0x46C008B8, 0x46C00DAA, 0x46C00DB2, 0x46C00DBC,
+    0x46C00DC6, 0x46C00F1E, 0x46C00F26, 0x46C00F32, 0x46C00F3E,
+                             # not.l %d0/%d1/%d3/%d4 (46 80..84) and the next instruction
+    0x46C01732, 0x46C0181A,
                              # jsr 0x40054690 ; lea ...: the operand's low word and the next opcode
 )
 

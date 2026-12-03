@@ -902,11 +902,11 @@ Setup, in an empty project with the sequencer stopped:
 
 External reports from w-winter's Digitone II are in `docs/flashing.md`. On 2026-11-26, `pslide3_DN2_1.11.syx` passes the checks of the hardware test below, run over USB by a script. `pslide4_DN2_1.11.syx` differs from it in how a slide starts (see **The load**). On 2026-11-27, `pslide4`'s pslide passes the checks that a slide's start can change: the slides, a turned knob, the mutes and the dense pattern by ear.
 
-The current build, `pslide5_DN2_1.11.syx`, differs from `pslide4` in two fixes. A preset lock of another machine on the first note after [PLAY] now changes at once. A knob turned just after a chord starts now takes its parameter on every voice of the chord. `pslide4` fails the emulator cases of both fixes (`machine-first`, `next-preset-first` and `knob-chord-after`).
+`pslide5_DN2_1.11.syx` differs from `pslide4` in two fixes. A preset lock of another machine on the first note after [PLAY] now changes at once. A knob turned just after a chord starts now takes its parameter on every voice of the chord. `pslide4` fails the emulator cases of both fixes (`machine-first`, `next-preset-first` and `knob-chord-after`).
 
-On 2026-11-28, `pslide5` passes the same checks on w-winter's Digitone II as `pslide4`'s pslide. No check on the instrument reaches the two fixes. The load on the instrument is below.
+On 2026-11-28, `pslide5` passes the same checks on w-winter's Digitone II as `pslide4`'s pslide. No check on the instrument reaches the two fixes.
 
-The current code lowers the load while slides run and speeds up a note's start (see **The load**). Checked in the emulator on OS 1.11 and OS 1.12 (below).
+The current build, `pslide6_DN2_1.11.syx`, lowers the load while slides run and speeds up a note's start (see **The load**). On 2026-12-02, it passes the same checks on w-winter's Digitone II: the slides, a turned knob, the mutes and the dense pattern by ear. The load on the instrument is below.
 
 Stock 1.11 changes a locked parameter at once, when its trig plays. This mod adds SLD (slide) to TRIG PAGE 2, on DATA ENTRY knob E, under RTRG. On stock, that place is empty.
 
@@ -995,7 +995,7 @@ The 1.12 code differs from 1.11's only in address words, each a 1.11 address mov
 
 **Browser:** `site/param-slides.html` (2026-11-25). `site/js/mods/pslide.js` ports `apply`. `test/test_js_build_matches_cli.py` builds the mod alone, and with Waverider, fxmod and lfo4, as the page does and with `dnfw mods apply`.
 
-**Checks** (2026-12-02, digikit `main`'s `panel_drive` and `coupled-run` at `5f6be832`). OS 1.11: `dnfw mods apply --mod pslide` on stock 1.11. OS 1.12: the same command on stock 1.12.
+**Checks** (2026-12-02, digikit `main`'s `panel_drive` and `coupled-run` at `5f6be832`). OS 1.11: `pslide6_DN2_1.11.syx`, sha256 `f5b04c1a5cd8680ad888e55f50690c8024ff53255d6e1a396622f9eae2d73ac8`. `dnfw mods apply --mod pslide` on stock 1.11 gives this file at commit `15c55d3b`, under the same file name. OS 1.12: the same command on stock 1.12, at the same commit. The checks below ran on the same code before its commit, and six of the cases ran again on this file.
 - `scripts/emu_pslide.py` runs 91 cases. Most compare every frame sent to the DSP (`0x400cf7be`) with stock's. Stock's jumps give each slide's start and end values. The build must follow the line between them, arrive within a frame and a half of its time, and stay. Other cases read the step flags (knob E and the edits that carry SLD), and two run on stock only. All pass.
 - Two cases allow more time, because their voices take turns under the cap of 256 writes. In `dense`, a lock trig on 16 voices with 43 locks each, a voice may arrive 4 frames (2.7 ms) later than that. `retrig-dense` retrigs a trig that locks every knob. There each voice must be on its lock 4 frames after the slide's end, and other joins after 2.
 - `retrig-dense-overlap` plays that retrig while step 1's 16-step slide runs on its own voice. Step 1's voice keeps to its line until a retrig note takes it. `chord` also checks that the note path's last hook gives stock back D2 to D7 and A2 to A7 as stock called it.
@@ -1032,19 +1032,20 @@ The 1.12 code differs from 1.11's only in address words, each a 1.11 address mov
 - The image boots from reset in digikit's `boot_gate`, with the main UI at the same instruction as stock's. Integrity 22/22. The code has no scale-8 indexing (`scripts/check_coldfire.py`).
 - OS 1.12 (`dnfw mods apply --mod pslide` on stock 1.12): it boots, and `scripts/emu_pslide.py` passes 90 cases against stock 1.12. The same 36 controls fail. Waverider has no 1.12 build, so its case does not run there. So 209 of the 226 branches ran both ways: the 16 above, and the test for a machine past the table, which only Waverider reaches. The load harness ran on 1.11 only.
 
-**Load on the instrument** (w-winter's Digitone II in Overbridge mode, on external MIDI clock). `pslide-probe4_DN2_1.11.syx` is `pslide5`'s pslide with usbprobe, Waverider and lfo4 (`dnfw mods apply --mod usbprobe --mod waverider --mod pslide --mod lfo4 --probe-tag pslide-probe4` at commit `622d6e9a`, sha256 `411c915d959eedd5421e84fc5225abe3581901deab713978050eebc0264a5e49`), read on 2026-11-28. `noslide-probe1_DN2_1.11.syx` is the same without pslide (`--probe-tag noslide-probe1` at commit `b9035e2e`, sha256 `553d4c3c0ec5a66baf93b1d69c8e05691f357f669d0f6e2878277274e4ada257`), read on 2026-11-27. The USB probe read the audio interrupt once a second, over about 28 seconds of each pattern. The patterns are the emulator's `dense-80` and `mixed-drum-full`, with SLD 16 on every trig.
+**Load on the instrument** (w-winter's Digitone II in Overbridge mode, on external MIDI clock, 2026-12-02). `pslide-probe5_DN2_1.11.syx` is `pslide6`'s pslide with usbprobe, Waverider and lfo4 (`dnfw mods apply --mod usbprobe --mod waverider --mod pslide --mod lfo4 --probe-tag pslide-probe5` at commit `15c55d3b`, sha256 `d7a6a5d2c910e774f0cc3af277127a8be6c9d70ac223ee2d0bec6c4b4dba0e3d`). `noslide-probe1_DN2_1.11.syx` is the same without pslide (`--probe-tag noslide-probe1` at commit `b9035e2e`, sha256 `553d4c3c0ec5a66baf93b1d69c8e05691f357f669d0f6e2878277274e4ada257`). Both were read in the same session. The USB probe read the audio interrupt once a second, over about 28 seconds of each pattern. The patterns are the emulator's `dense-80` and `mixed-drum-full`, with SLD 16 on every trig.
 
 | | dense-80 without pslide | dense-80 with pslide | mixed-drum-full without | mixed-drum-full with |
 |---|---|---|---|---|
-| median load of the audio interrupt | 48.4% | 58.1% | 50.1% | 64.2% |
-| longest interrupt in each second (median) | 100.8% of a frame | 107.3% | 84.8% | 88.6% |
-| longest interrupt | 103.1% | 109.5% | 86.1% | 90.6% |
-| interrupts over the probe's threshold | 85 | 222 | 0 | 0 |
+| median load of the audio interrupt | 48.4% | 57.1% | 50.1% | 59.2% |
+| longest interrupt in each second (median) | 101.3% of a frame | 101.6% | 84.9% | 88.1% |
+| longest interrupt | 103.5% | 102.7% | 86.4% | 90.3% |
+| interrupts over the probe's threshold | 82 | 105 | 0 | 0 |
 
-- Both builds kept 1,500 audio frames a second. w-winter heard the dense pattern play cleanly on `pslide5`.
-- The longest interrupt in each second is the steadier figure. Three runs of the control on 2026-11-26 and 2026-11-27 read 100.8 to 100.9% of a frame on dense-80. Their counts over the threshold were 68, 73 and 85. `pslide4`'s pslide read 107.9% on 2026-11-27, with 225 over the threshold.
+- Both builds kept 1,500 audio frames a second. w-winter heard the dense pattern play cleanly on `pslide6`.
+- The longest interrupt in each second is the steadier figure. Four runs of the control from 2026-11-26 to 2026-12-02 read 100.8 to 101.3% of a frame on dense-80. Their counts over the threshold were 68 to 85. `pslide5`'s pslide read 107.3% on 2026-11-28, with 222 over the threshold.
 - The threshold is 87,708 timer ticks, a frame on another unit. A frame of this unit is about 88,002 ticks. Stock's busiest steps in dense-80 already reach it, so a small cost moves many of them over.
-- With SLD OFF on every trig of dense-80, the hooks alone gave a median load of 48.7%. The longest interrupt in each second read 102.2% (median), and 113 interrupts went over the threshold.
+- With SLD OFF on every trig of dense-80, the hooks alone gave a median load of 48.7%. The longest interrupt in each second read 102.5% (median), the longest 104.6%, and 116 interrupts went over the threshold.
+- So the build read more with SLD OFF than with SLD on. In the emulator, a note of dense-80 with SLD on costs 128 instructions less than on stock (median). There pslide writes the slid values in place of stock's lock writes. With SLD OFF, a note costs 20 instructions more.
 
 **Not run:**
 - A preset lock of another filter type. Expected: it changes at once, because the test compares the machine and the filter type.
@@ -1054,7 +1055,7 @@ The 1.12 code differs from 1.11's only in address words, each a 1.11 address mov
 - A SYN lock on a Waverider track.
 - A track in Euclidean mode. Stock gives the hook the generated step's source step. So NEXT is expected to look for the next trig among the stored steps, which Euclidean mode replaces with generated ones.
 
-**Hardware test.** Flash `pslide5_DN2_1.11.syx`.
+**Hardware test.** Flash `pslide6_DN2_1.11.syx`.
 
 Setup, in an empty project with the sequencer stopped:
 1. Press [RECORD] for GRID RECORDING mode. On track 1, press [TRIG 1] and [TRIG 9].
@@ -1079,7 +1080,7 @@ Make each change below in GRID RECORDING mode, and leave the mode before you lis
   - While it plays, mute tracks 1 to 15 with [FUNC] + [TRIG 1] to [TRIG 15]. For half a minute, track 16 still glides to its locks. Unmute the tracks. They glide to their locks again.
   - Save the project, and turn the instrument off and on. SLD is still on the trigs.
   - Flash stock 1.11. Load the project. It plays, with each lock changing at once, and no error message shows. Save it as another project.
-  - Flash `pslide5_DN2_1.11.syx` again. Load that project. SLD is still on the trigs.
+  - Flash `pslide6_DN2_1.11.syx` again. Load that project. SLD is still on the trigs.
 - Fail: anything else. For example: an error message, a crash, a hung note, a click at the start of a slide, or a slide that does not arrive.
 
 ## Mod 10: `songguard` -- old projects open instead of halting
